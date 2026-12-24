@@ -121,3 +121,7 @@ Local counters live in `.wrangler/`. With `node serve.mjs`, nothing is counted.
 - `web/`: the site (display, input, tutorial)
 - `functions/`, `schema.sql`, `test/`: usage counters
 - `NOTES.md`: measurements and what using Blood was like
+
+## License
+
+[MIT](LICENSE)
