@@ -5,5 +5,4 @@ compatibility_date = "2026-12-01"
 [[d1_databases]]
 binding = "DB"
 database_name = "mini-empire"
-# Replace with the id printed by `wrangler d1 create mini-empire`.
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "e4b7bb2a-3945-4306-ad69-670c11f3948b"
