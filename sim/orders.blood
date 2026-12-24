@@ -1,0 +1,170 @@
+/// Commandes communes au joueur et à l'ordinateur : mêmes coûts, mêmes refus.
+namespace mini
+
+priv fn Game.pay(mut g: Game, side: i32, item: i32) -> bool {
+    let s = side.to_u64()
+    let i = item.to_u64()
+    if g.sides[s].food < COST_FOOD[i] || g.sides[s].wood < COST_WOOD[i] { return false }
+    g.sides[s].food -= COST_FOOD[i]
+    g.sides[s].wood -= COST_WOOD[i]
+    true
+}
+
+/// Commande une unité (0 à 3) ou le passage d'âge (4) au bâtiment le moins chargé.
+pub fn Game.train(mut g: Game, side: i32, item: i32) -> Answer {
+    if item < 0 || item > AGE { return .Useless }
+    if item == AGE {
+        let forum = g.buildings[side.to_u64()]
+        if g.sides[side.to_u64()].age > 1 { return .Useless }
+        for q in 0..forum.waiting.to_u64() { if forum.queue[q] == AGE { return .Useless } }
+    } else if g.population(side) >= g.housing(side) {
+        return .Crowded
+    }
+    let wanted: Site = if item == 0 || item == AGE { .Forum } else { .Barracks }
+    let best: Option<u64> = .None
+    let least: i32 = QUEUE
+    let seen = false
+    for i in 0..BUILDINGS {
+        let b = g.buildings[i]
+        if b.hp > 0 && b.side == side && b.kind == wanted && b.left == 0 {
+            seen = true
+            if b.waiting < least {
+                least = b.waiting
+                best = .Some(i)
+            }
+        }
+    }
+    if !seen { return .NoBarracks }
+    let .Some(at) = best else { return .Busy }
+    if !g.pay(side, item) { return .Poor }
+    g.buildings[at].queue[least.to_u64()] = item
+    g.buildings[at].waiting += 1
+    .Done
+}
+
+pub fn Game.fits(g: Game, kind: Site, x: i32, y: i32) -> bool {
+    let r = kind.radius()
+    if x < r || y < r || x > WIDTH - r || y > HEIGHT - r { return false }
+    for b in g.buildings {
+        if b.hp > 0 && distance(x, y, b.x, b.y) < r + b.kind.radius() + 160 { return false }
+    }
+    for n in g.nodes {
+        if n.amount > 0 && distance(x, y, n.x, n.y) < r + 400 { return false }
+    }
+    true
+}
+
+/// Pose un chantier et y envoie le villageois libre le plus proche.
+pub fn Game.build(mut g: Game, side: i32, kind: Site, x: i32, y: i32) -> Answer {
+    if kind == .Forum { return .Useless }
+    if !g.fits(kind, x, y) { return .BadPlace }
+    let builder: Option<u64> = .None
+    let near: i32 = 1_000_000
+    for i in 0..UNITS {
+        let u = g.units[i]
+        let d = distance(x, y, u.x, u.y)
+        if g.owns(i, side) && u.kind == .Villager && u.job != .Build && d < near {
+            near = d
+            builder = .Some(i)
+        }
+    }
+    let .Some(who) = builder else { return .Busy }
+    for i in 0..BUILDINGS {
+        if g.buildings[i].hp > 0 { continue }
+        let item: i32 = if kind == .House { 5 } else { 6 }
+        if !g.pay(side, item) { return .Poor }
+        g.buildings[i] = Building { hp: kind.max_hp() / 10, side, kind, x, y, left: DELAY[item.to_u64()] }
+        g.units[who].job = .Build
+        g.units[who].target = i.to_i32()
+        return .Done
+    }
+    .Busy
+}
+
+/// Envoie un villageois vers la réserve non vide la plus proche de ce type, sinon de l'autre.
+pub fn Game.gather(mut g: Game, i: u64, kind: Resource) {
+    let u = g.units[i]
+    let best: i32 = -1
+    let near: i32 = 1_000_000
+    for n in 0..NODES {
+        let node = g.nodes[n]
+        if node.amount <= 0 { continue }
+        let far: i32 = if node.kind == kind { 0 } else { 100_000 }
+        let d = distance(u.x, u.y, node.x, node.y) + far
+        if d < near {
+            near = d
+            best = n.to_i32()
+        }
+    }
+    if best < 0 { g.units[i].job = .Idle } else { g.harvest(i, best) }
+}
+
+priv fn Game.harvest(mut g: Game, i: u64, node: i32) {
+    let kind = g.nodes[node.to_u64()].kind
+    if g.units[i].cargo != kind { g.units[i].load = 0 }
+    g.units[i].cargo = kind
+    g.units[i].node = node
+    g.units[i].job = .Gather
+}
+
+/// Donne du travail à un villageois : la ressource que son camp récolte le moins.
+pub fn Game.employ(mut g: Game, i: u64) {
+    let food: i32 = 0
+    let wood: i32 = 0
+    for j in 0..UNITS {
+        let u = g.units[j]
+        if j != i && g.owns(j, g.units[i].side) && (u.job == .Gather || u.job == .Return) {
+            if u.cargo == .Food { food += 1 } else { wood += 1 }
+        }
+    }
+    g.gather(i, if food * 2 <= wood * 3 { .Food } else { .Wood })
+}
+
+const SPREAD: [i32; 5] = [0, 1, -1, 2, -2]
+
+/// Clic droit : attaque, récolte, chantier ou déplacement selon ce qui se trouve au point visé.
+/// `rank` place l'unité dans le groupe pour que les soldats ne visent pas tous le même point.
+pub fn Game.order(mut g: Game, i: u64, x: i32, y: i32, rank: i32) {
+    let u = g.units[i]
+    let worker = u.kind == .Villager
+    for t in 0..UNITS {
+        let e = g.units[t]
+        if e.hp > 0 && e.side != u.side && distance(x, y, e.x, e.y) < 224 {
+            g.units[i] = Unit { job: .Strike, target: t.to_i32(), x2: e.x, y2: e.y, ..u }
+            return
+        }
+    }
+    for t in 0..BUILDINGS {
+        let b = g.buildings[t]
+        if b.hp <= 0 || distance(x, y, b.x, b.y) > b.kind.radius() { continue }
+        if b.side != u.side {
+            g.units[i] = Unit { job: .Raze, target: t.to_i32(), x2: b.x, y2: b.y, ..u }
+            return
+        }
+        if worker && b.left > 0 {
+            g.units[i] = Unit { job: .Build, target: t.to_i32(), ..u }
+            return
+        }
+        if worker && b.kind == .Forum && u.load > 0 {
+            g.units[i].job = .Return
+            return
+        }
+    }
+    if worker {
+        for n in 0..NODES {
+            if g.nodes[n].amount > 0 && distance(x, y, g.nodes[n].x, g.nodes[n].y) < 400 {
+                g.harvest(i, n.to_i32())
+                return
+            }
+        }
+    }
+    let r = (rank % 25).to_u64()
+    let x2 = std.num.clamp(x + SPREAD[r % 5] * 288, 160, WIDTH - 160)
+    let y2 = std.num.clamp(y + SPREAD[r / 5] * 288, 160, HEIGHT - 160)
+    g.units[i] = Unit { job: if worker { .Move } else { .March }, x2, y2, ..u }
+}
+
+/// Coût d'un article en nourriture ou en bois.
+pub fn cost(item: u64, wood: bool) -> i32 { if wood { COST_WOOD[item] } else { COST_FOOD[item] } }
+
+pub fn delay(item: u64) -> i32 { DELAY[item] }

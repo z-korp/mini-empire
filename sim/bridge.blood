@@ -1,0 +1,44 @@
+/// Ce que JavaScript peut appeler. Le joueur ne commande que le camp 0.
+/// Un `@export` ne peut pas être appelé depuis Blood : ce fichier ne fait que transmettre.
+namespace mini
+
+@export("mini_size")
+pub fn js_size() -> u32 { std.mem.size_of<Game>().to_u32() }
+
+@export("mini_new")
+pub fn js_new(mut g: Game, seed: u32, auto: i32) { g = Game.start(seed.to_u64(), auto) }
+
+@export("mini_step")
+pub fn js_step(mut g: Game) { g.step() }
+
+@export("mini_train")
+pub fn js_train(mut g: Game, item: i32) -> Answer { g.train(0, item) }
+
+fn site(item: i32) -> Site { if item == 5 { .House } else { .Barracks } }
+
+@export("mini_build")
+pub fn js_build(mut g: Game, item: i32, x: i32, y: i32) -> Answer { g.build(0, site(item), x, y) }
+
+@export("mini_fits")
+pub fn js_fits(g: Game, item: i32, x: i32, y: i32) -> bool { g.fits(site(item), x, y) }
+
+@export("mini_order")
+pub fn js_order(mut g: Game, unit: u32, x: i32, y: i32, rank: i32) {
+    let i = unit.to_u64()
+    if i < UNITS && rank >= 0 && g.owns(i, 0) { g.order(i, x, y, rank) }
+}
+
+@export("mini_population")
+pub fn js_population(g: Game) -> i32 { g.population(0) }
+
+@export("mini_housing")
+pub fn js_housing(g: Game) -> i32 { g.housing(0) }
+
+@export("mini_cost")
+pub fn js_cost(item: u32, wood: bool) -> i32 { if item > 6 { 0 } else { cost(item.to_u64(), wood) } }
+
+@export("mini_delay")
+pub fn js_delay(item: u32) -> i32 { if item > 6 { 0 } else { delay(item.to_u64()) } }
+
+@export("mini_max_hp")
+pub fn js_max_hp(kind: i32, age: i32) -> i32 { max_hp(Kind.of(kind), age) }

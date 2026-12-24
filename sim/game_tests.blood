@@ -1,0 +1,206 @@
+namespace mini
+
+/// Une partie sans ordinateur : seuls les ordres du test agissent.
+fn quiet() -> Game {
+    let g = Game.start(1, 0)
+    g.sides[1].auto = 0
+    g
+}
+
+fn empty() -> Game {
+    let g = quiet()
+    for i in 0..UNITS { g.units[i].hp = 0 }
+    g
+}
+
+fn run(mut g: Game, steps: u64) { for _ in 0..steps { g.step() } }
+
+fn put(mut g: Game, side: i32, kind: Kind, x: i32, y: i32) -> u64 { g.add_unit(side, kind, x, y) ?? 999 }
+
+/// Fait combattre deux unités face à face, à portée de vue.
+fn duel(a: Kind, b: Kind) -> (i32, i32) {
+    let g = empty()
+    let i = put(mut g, 0, a, 7000, 4800)
+    let j = put(mut g, 1, b, 8400, 4800)
+    for _ in 0..1200u64 {
+        if g.units[i].hp <= 0 || g.units[j].hp <= 0 { break }
+        g.step()
+    }
+    (g.units[i].hp, g.units[j].hp)
+}
+
+test "récolte : ce qui quitte les réserves arrive au forum ou dans les sacs" {
+    let g = quiet()
+    let before: i32 = 0
+    for n in g.nodes { before += n.amount }
+    run(mut g, 600)
+    let after: i32 = 0
+    for n in g.nodes { after += n.amount }
+    let carried: i32 = 0
+    for u in g.units { if u.hp > 0 { carried += u.load } }
+    let stored = g.sides[0].food + g.sides[0].wood + g.sides[1].food + g.sides[1].wood - 700
+    assert stored > 0
+    assert before - after == stored + carried
+}
+
+test "récolte : une réserve vide envoie vers la suivante" {
+    let g = quiet()
+    let node = g.units[0].node.to_u64()
+    g.nodes[node].amount = 3
+    run(mut g, 600)
+    assert g.nodes[node].amount == 0
+    assert g.units[0].node.to_u64() != node
+}
+
+test "coûts : débités une fois, refus sans rien prendre" {
+    let g = quiet()
+    assert g.train(0, 0) == .Done
+    assert g.sides[0].food == 150 && g.sides[0].wood == 150
+    g.sides[0].food = 49
+    assert g.train(0, 0) == .Poor
+    assert g.sides[0].food == 49 && g.buildings[0].waiting == 1
+    assert g.train(0, 1) == .NoBarracks
+    assert g.train(0, 9) == .Useless
+}
+
+test "population : la limite compte les unités commandées, une maison la relève" {
+    let g = quiet()
+    g.sides[0].food = 5000
+    g.sides[0].wood = 5000
+    for _ in 0..4u64 { assert g.train(0, 0) == .Done }
+    assert g.population(0) == 8 && g.housing(0) == 8
+    assert g.train(0, 0) == .Crowded
+    assert g.build(0, .House, 2240, 5600) == .Done
+    assert g.housing(0) == 8
+    run(mut g, 600)
+    assert g.housing(0) == 14
+    assert g.population(0) == 8
+    assert g.train(0, 0) == .Done
+}
+
+test "chantier : refusé hors carte, sur un bâtiment ou sur une réserve" {
+    let g = quiet()
+    assert g.build(0, .House, 0, 0) == .BadPlace
+    assert g.build(0, .House, g.buildings[0].x + 100, g.buildings[0].y) == .BadPlace
+    assert g.build(0, .House, g.nodes[0].x, g.nodes[0].y) == .BadPlace
+    assert g.sides[0].wood == 150
+}
+
+test "caserne : construite, elle forme des soldats" {
+    let g = quiet()
+    g.sides[0].food = 500
+    g.sides[0].wood = 500
+    assert g.build(0, .Barracks, 4000, 6000) == .Done
+    run(mut g, 700)
+    assert g.train(0, 3) == .Done
+    run(mut g, 170)
+    assert g.sides[0].trained[3] == 1
+}
+
+test "contres : lancier > cavalier > archer > lancier" {
+    for (strong, weak) in [(Kind.Spear, Kind.Cavalry), (Kind.Cavalry, Kind.Archer), (Kind.Archer, Kind.Spear)] {
+        assert damage(strong, weak, 1) > damage(weak, strong, 1)
+        let (a, b) = duel(strong, weak)
+        assert a > 0 && b <= 0
+        let (c, d) = duel(weak, strong)
+        assert c <= 0 && d > 0
+    }
+}
+
+test "âge : une seule fois, unités renforcées" {
+    let g = quiet()
+    g.sides[0].food = 1000
+    g.sides[0].wood = 1000
+    assert g.train(0, AGE) == .Done
+    assert g.train(0, AGE) == .Useless
+    run(mut g, 401)
+    assert g.sides[0].age == 2 && g.sides[1].age == 1
+    assert g.units[0].hp == max_hp(.Villager, 2)
+    assert g.train(0, AGE) == .Useless
+    assert damage(.Spear, .Spear, 2) > damage(.Spear, .Spear, 1)
+}
+
+test "clic droit : l'ordre dépend de ce qui est visé" {
+    let g = empty()
+    let v = put(mut g, 0, .Villager, 5000, 5000)
+    let a = put(mut g, 0, .Archer, 5000, 5400)
+    let e = put(mut g, 1, .Spear, 9000, 3000)
+    g.order(v, g.nodes[0].x, g.nodes[0].y, 0)
+    assert g.units[v].job == .Gather && g.units[v].node == 0
+    g.order(a, 9000, 3000, 0)
+    assert g.units[a].job == .Strike && g.units[a].target.to_u64() == e
+    g.order(a, g.buildings[1].x, g.buildings[1].y, 0)
+    assert g.units[a].job == .Raze && g.units[a].target == 1
+    g.order(a, 6000, 6000, 0)
+    assert g.units[a].job == .March && g.units[a].x2 == 6000
+}
+
+test "cible disparue : l'attaquant ne poursuit pas l'unité qui reprend sa place" {
+    let g = empty()
+    let a = put(mut g, 0, .Spear, 7000, 4800)
+    let e = put(mut g, 1, .Villager, 7100, 4800)
+    g.units[e].hp = 1
+    g.order(a, 7100, 4800, 0)
+    g.step()
+    assert g.units[e].hp <= 0
+    assert g.units[a].job != .Strike
+}
+
+test "victoire : la partie s'arrête quand un forum tombe" {
+    let g = quiet()
+    g.buildings[1].hp = 0
+    g.step()
+    assert g.winner == 1
+    let end = g.tick
+    g.step()
+    assert g.tick == end
+    let h = quiet()
+    h.buildings[0].hp = 0
+    h.step()
+    assert h.winner == 2
+}
+
+test "trêve : face à un joueur, aucun soldat adverse n'approche avant deux minutes" {
+    let g = Game.start(3, 0)
+    assert g.sides[1].auto == 2
+    while g.tick < TRUCE_TICK && g.winner == 0 { g.step() }
+    assert g.sides[1].trained[1] + g.sides[1].trained[2] + g.sides[1].trained[3] > 0
+    assert g.nearest(0, g.buildings[0].x, g.buildings[0].y, 5000, true).is_none()
+    while g.winner == 0 { g.step() }
+    assert g.winner == 2
+}
+
+test "feu : une partie sans combat finit quand même" {
+    let g = quiet()
+    while g.winner == 0 { g.step() }
+    assert g.winner == 3
+    assert g.tick <= FIRE_TICK + 700
+}
+
+test "même graine, même partie ; autre graine, autre partie" {
+    let a = Game.start(7, 1)
+    let b = Game.start(7, 1)
+    let c = Game.start(8, 1)
+    for _ in 0..2500u64 {
+        a.step()
+        b.step()
+        c.step()
+    }
+    assert a == b
+    assert a != c
+}
+
+test "invariants : stocks positifs, unités sur la carte, population tenue" (seed: u64) {
+    let g = Game.start(seed, 1)
+    while g.winner == 0 {
+        g.step()
+        if g.tick % 50 != 0 { continue }
+        for s in 0..2i32 {
+            assert g.sides[s.to_u64()].food >= 0 && g.sides[s.to_u64()].wood >= 0
+            assert g.population(s) <= 36
+        }
+        for n in g.nodes { assert n.amount >= 0 }
+        for u in g.units { assert u.hp <= 0 || u.x >= 0 && u.x <= WIDTH && u.y >= 0 && u.y <= HEIGHT }
+    }
+    assert g.winner > 0 && g.tick > 1200
+}

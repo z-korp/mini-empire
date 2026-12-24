@@ -1,0 +1,61 @@
+/// Mode sans affichage : l'ordinateur joue contre lui-même. `mini [PARTIES] [PREMIÈRE_GRAINE]`.
+namespace mini
+
+@derive(Copy)
+struct Outcome { winner: i32, ticks: i32, fire: bool, aged: i32, trained: [i32; 4] }
+
+pub fn play(seed: u64) -> Outcome {
+    let g = Game.start(seed, 1)
+    while g.winner == 0 { g.step() }
+    let trained: [i32; 4] = [0; 4]
+    for k in 0..4u64 { trained[k] = g.sides[0].trained[k] + g.sides[1].trained[k] }
+    Outcome { winner: g.winner, ticks: g.tick, fire: g.tick > FIRE_TICK, aged: g.sides[0].age + g.sides[1].age - 2, trained }
+}
+
+fn percent(part: u64, whole: u64) -> str {
+    let tenths = part * 1000 / std.num.max(whole, 1)
+    "${tenths / 10},${tenths % 10} %"
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Clock } {
+    let args = std.os.args()
+    let games = std.num.parse_u64(args.get_cloned(0) ?? "1000") ?? 1000
+    let first = std.num.parse_u64(args.get_cloned(1) ?? "1") ?? 1
+    let seeds = [first + i for i in 0..games]
+    let began = std.sys.Clock.now()
+    let played = provide { std.tasks.PoolTasks } { std.tasks.par_map_dynamic(seeds, 8, play) }
+    let ms = (std.sys.Clock.now() - began) / 1_000_000
+    let wins: [u64; 4] = [0; 4]
+    let trained: [u64; 4] = [0; 4]
+    let minutes: [u64; 8] = [0; 8]
+    let ticks: u64 = 0
+    let fire: u64 = 0
+    let aged: u64 = 0
+    for o in played {
+        wins[o.winner.to_u64()] += 1
+        ticks += o.ticks.to_u64()
+        minutes[std.num.min(o.ticks / 1200, 7).to_u64()] += 1
+        if o.fire { fire += 1 }
+        aged += o.aged.to_u64()
+        for k in 0..4u64 { trained[k] += o.trained[k].to_u64() }
+    }
+    let army = trained[1] + trained[2] + trained[3]
+    let mean = ticks / std.num.max(games, 1) / 20
+    let out = """
+        parties            $games (graines $first et suivantes)
+        durée du calcul    $ms ms
+        durée moyenne      ${mean / 60} min ${mean % 60} s de jeu
+        victoires bleu     ${wins[1]} (${percent(wins[1], games)})
+        victoires rouge    ${wins[2]} (${percent(wins[2], games)})
+        égalités           ${wins[3]} (${percent(wins[3], games)})
+        fin par le feu     $fire (${percent(fire, games)})
+        camps au 2e âge    ${percent(aged, games * 2)}
+        villageois formés  ${trained[0]}
+        lanciers           ${trained[1]} (${percent(trained[1], army)} des soldats)
+        archers            ${trained[2]} (${percent(trained[2], army)})
+        cavaliers          ${trained[3]} (${percent(trained[3], army)})
+        parties par minute de fin : 0-1 ${minutes[0]}, 1-2 ${minutes[1]}, 2-3 ${minutes[2]}, 3-4 ${minutes[3]}, 4-5 ${minutes[4]}, 5+ ${minutes[5]}
+
+        """
+    try { std.sys.Stdio.write_out(out)?; 0 } catch { std.sys.IoError { .. } => 1 }
+}

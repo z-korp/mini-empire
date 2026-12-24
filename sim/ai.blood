@@ -1,0 +1,112 @@
+/// L'ordinateur : une décision par seconde, ou toutes les deux secondes face à un joueur, avec les mêmes commandes que le joueur.
+namespace mini
+
+pub fn Game.think(mut g: Game, side: i32) {
+    let s = side.to_u64()
+    let villagers: i32 = 0
+    let army: i32 = 0
+    let ready: i32 = 0
+    let foes: [i32; 4] = [0; 4]
+    let eaters: i32 = 0
+    for i in 0..UNITS {
+        let u = g.units[i]
+        if u.hp <= 0 { continue }
+        if u.side != side {
+            foes[u.kind.at()] += 1
+        } else if u.kind == .Villager {
+            villagers += 1
+            if u.cargo == .Food { eaters += 1 }
+            if u.job == .Idle { g.employ(i) }
+        } else {
+            army += 1
+            if u.job == .Idle { ready += 1 }
+        }
+    }
+    g.balance(side, villagers, eaters)
+
+    let barracks: i32 = 0
+    let sites: i32 = 0
+    for b in g.buildings {
+        if b.hp > 0 && b.side == side {
+            if b.kind == .Barracks { barracks += 1 }
+            if b.left > 0 { sites += 1 }
+        }
+    }
+    let room = g.housing(side) - g.population(side)
+    if sites == 0 && villagers > 0 {
+        if room <= 2 && g.housing(side) < 36 {
+            g.place(side, .House)
+        } else if (barracks == 0 && villagers >= 6) || (barracks == 1 && g.sides[s].wood > 260) {
+            g.place(side, .Barracks)
+        }
+    }
+
+    if villagers < g.sides[s].villagers && g.buildings[s].waiting == 0 { let _ = g.train(side, 0) }
+    // Dès quatre soldats, le passage d'âge est prioritaire sur les soldats.
+    let saving = g.sides[s].age == 1 && army >= 4
+    if saving { let _ = g.train(side, AGE) }
+    if barracks > 0 && (!saving || g.sides[s].food > 300) {
+        let kind = g.choose(side, foes)
+        for i in 0..BUILDINGS {
+            let b = g.buildings[i]
+            if b.hp > 0 && b.side == side && b.kind == .Barracks && b.waiting < 2 {
+                let _ = g.train(side, kind)
+                break
+            }
+        }
+    }
+
+    let home = g.buildings[s]
+    if g.nearest(side, home.x, home.y, 4000, true) is .Some(t) {
+        g.send(side, g.units[t].x, g.units[t].y)
+    } else if g.sides[s].auto == 2 && g.tick < TRUCE_TICK {
+        return
+    } else if ready >= g.sides[s].wave || (ready > 0 && (army >= foes[1] + foes[2] + foes[3] + 4 || g.tick > FIRE_TICK - 1000)) {
+        if ready >= g.sides[s].wave { g.sides[s].wave += 2 }
+        g.send(side, g.buildings[1 - s].x, g.buildings[1 - s].y)
+    }
+}
+
+/// Déplace un villageois vers la ressource qui manque.
+priv fn Game.balance(mut g: Game, side: i32, villagers: i32, eaters: i32) {
+    let s = side.to_u64()
+    let gap = g.sides[s].food - g.sides[s].wood
+    let from: Resource = if gap > 120 { .Food } else { .Wood }
+    if (gap <= 120 && gap >= -120) || eaters < 2 && gap > 0 || villagers - eaters < 2 && gap < 0 { return }
+    for i in 0..UNITS {
+        let u = g.units[i]
+        if g.owns(i, side) && u.job == .Gather && u.load == 0 && u.cargo == from {
+            g.gather(i, if from == .Food { .Wood } else { .Food })
+            return
+        }
+    }
+}
+
+/// Contre l'unité adverse la plus nombreuse, ou suit son goût.
+priv fn Game.choose(mut g: Game, side: i32, foes: [i32; 4]) -> i32 {
+    let mine = g.sides[side.to_u64()]
+    if foes[1] + foes[2] + foes[3] > 0 && g.roll(100) < mine.counter {
+        if foes[1] >= foes[2] && foes[1] >= foes[3] { return 2 }
+        return if foes[2] >= foes[3] { 3 } else { 1 }
+    }
+    let pick = g.roll(mine.taste[0] + mine.taste[1] + mine.taste[2])
+    if pick < mine.taste[0] { 1 } else if pick < mine.taste[0] + mine.taste[1] { 2 } else { 3 }
+}
+
+priv fn Game.place(mut g: Game, side: i32, kind: Site) {
+    let home = g.buildings[side.to_u64()]
+    for _ in 0..8u64 {
+        let x = home.x + (g.roll(400) - 200) * 16
+        let y = home.y + (g.roll(400) - 200) * 16
+        if g.build(side, kind, x, y) != .BadPlace { return }
+    }
+}
+
+priv fn Game.send(mut g: Game, side: i32, x: i32, y: i32) {
+    for i in 0..UNITS {
+        let u = g.units[i]
+        if g.owns(i, side) && u.kind != .Villager && (u.job == .Idle || u.job == .March) {
+            g.units[i] = Unit { job: .March, x2: x, y2: y, ..u }
+        }
+    }
+}

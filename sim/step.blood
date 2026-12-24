@@ -1,0 +1,235 @@
+/// Un pas de simulation : ordinateur, bâtiments, unités, dégâts simultanés, encombrement, victoire.
+namespace mini
+
+const SIGHT: i32 = 2000
+const GATHER_DELAY: i32 = 8
+const HIT_DELAY: i32 = 20
+
+pub fn Game.step(mut g: Game) {
+    if g.winner != 0 { return }
+    g.tick += 1
+    for s in 0..2i32 {
+        let auto = g.sides[s.to_u64()].auto
+        if auto > 0 && g.tick % (20 * auto) == 0 { g.think(s) }
+    }
+    for i in 0..BUILDINGS { if g.buildings[i].hp > 0 && g.buildings[i].left == 0 { g.produce(i) } }
+    // Un pas sur deux dans l'autre sens, pour qu'aucun camp n'agisse toujours en premier.
+    for i in 0..UNITS {
+        let at: u64 = if g.tick % 2 == 0 { i } else { UNITS - 1 - i }
+        if g.units[at].hp > 0 { g.act(at) }
+    }
+    g.settle()
+    g.jostle()
+    let first = g.buildings[0].hp > 0
+    let second = g.buildings[1].hp > 0
+    g.winner = if first && second { 0 } else if first { 1 } else if second { 2 } else { 3 }
+}
+
+/// Avance vers un point ; vrai une fois à moins de `reach`.
+fn walk(mut u: Unit, x: i32, y: i32, reach: i32) -> bool {
+    let d = distance(u.x, u.y, x, y)
+    if d <= reach { return true }
+    let s = std.num.min(u.kind.speed(), d)
+    u.x += (x - u.x) * s / d
+    u.y += (y - u.y) * s / d
+    false
+}
+
+priv fn Game.produce(mut g: Game, i: u64) {
+    let b = g.buildings[i]
+    let s = b.side.to_u64()
+    if b.waiting > 0 {
+        b.progress += 1
+        let item = b.queue[0]
+        if b.progress >= DELAY[item.to_u64()] {
+            b.progress = 0
+            b.waiting -= 1
+            for q in 0..4u64 { b.queue[q] = b.queue[q + 1] }
+            if item == AGE {
+                g.sides[s].age = 2
+                for u in 0..UNITS {
+                    if g.owns(u, b.side) {
+                        let k = g.units[u].kind
+                        g.units[u].hp += max_hp(k, 2) - max_hp(k, 1)
+                    }
+                }
+            } else {
+                g.sides[s].trained[item.to_u64()] += 1
+                let off: i32 = b.kind.radius() + 160
+                let kind = Kind.of(item)
+                let born = if b.side == 0 { g.add_unit(0, kind, b.x + off, b.y - off) } else { g.add_unit(1, kind, b.x - off, b.y + off) }
+                if born is .Some(u) && kind == .Villager { g.employ(u) }
+            }
+        }
+    }
+    if b.cooldown > 0 { b.cooldown -= 1 }
+    if b.kind == .Forum && b.cooldown == 0 {
+        if g.nearest(b.side, b.x, b.y, 2500, true) is .Some(t) {
+            g.units[t].hurt += 6
+            b.aim = t.to_i32()
+            b.cooldown = HIT_DELAY
+        }
+    }
+    g.buildings[i] = b
+}
+
+/// L'unité adverse la plus proche ; `army` ignore les villageois.
+pub fn Game.nearest(g: Game, side: i32, x: i32, y: i32, sight: i32, army: bool) -> Option<u64> {
+    let best: Option<u64> = .None
+    let near = sight
+    for i in 0..UNITS {
+        let e = g.units[i]
+        if e.hp <= 0 || e.side == side || (army && e.kind == .Villager) { continue }
+        let d = distance(x, y, e.x, e.y)
+        if d < near {
+            near = d
+            best = .Some(i)
+        }
+    }
+    best
+}
+
+/// Un soldat libre engage l'unité la plus proche, à défaut un bâtiment.
+priv fn Game.engage(g: Game, mut u: Unit) {
+    let razing = u.job == .Raze
+    if g.nearest(u.side, u.x, u.y, SIGHT, razing) is .Some(t) {
+        u.job = .Strike
+        u.target = t.to_i32()
+        return
+    }
+    if razing { return }
+    for t in 0..BUILDINGS {
+        let b = g.buildings[t]
+        if b.hp > 0 && b.side != u.side && distance(u.x, u.y, b.x, b.y) < SIGHT {
+            u.job = .Raze
+            u.target = t.to_i32()
+            return
+        }
+    }
+}
+
+priv fn Game.act(mut g: Game, i: u64) {
+    let u = g.units[i]
+    let s = u.side.to_u64()
+    if u.cooldown > 0 { u.cooldown -= 1 }
+    let free = u.job == .Idle || u.job == .March || u.job == .Raze
+    if u.kind != .Villager && free && (g.tick + i.to_i32()) % 4 == 0 { g.engage(mut u) }
+    let t = u.target.to_u64()
+    match u.job {
+        .Idle => {}
+        .Move | .March => if walk(mut u, u.x2, u.y2, 128) { u.job = .Idle }
+        .Gather => {
+            let n = u.node.to_u64()
+            let node = g.nodes[n]
+            if u.load >= LOAD || (node.amount <= 0 && u.load > 0) {
+                u.job = .Return
+            } else if node.amount <= 0 {
+                g.units[i] = u
+                g.gather(i, node.kind)
+                return
+            } else if walk(mut u, node.x, node.y, 352) && u.cooldown == 0 {
+                u.load += 1
+                u.cooldown = GATHER_DELAY
+                g.nodes[n].amount -= 1
+            }
+        }
+        .Return => if walk(mut u, g.buildings[s].x, g.buildings[s].y, Site.Forum.radius() + 96) {
+            if u.cargo == .Food { g.sides[s].food += u.load } else { g.sides[s].wood += u.load }
+            u.load = 0
+            u.job = .Gather
+        }
+        .Build => {
+            let b = g.buildings[t]
+            if b.hp <= 0 || b.left == 0 {
+                g.units[i] = u
+                g.employ(i)
+                return
+            }
+            if walk(mut u, b.x, b.y, b.kind.radius() + 128) {
+                let whole: i32 = if b.kind == .House { DELAY[5] } else { DELAY[6] }
+                let gain = b.kind.max_hp() * 9 / 10
+                g.buildings[t].hp += gain * (whole - b.left + 1) / whole - gain * (whole - b.left) / whole
+                g.buildings[t].left -= 1
+            }
+        }
+        .Strike => {
+            let e = g.units[t]
+            if walk(mut u, e.x, e.y, u.kind.range()) && u.cooldown == 0 {
+                g.units[t].hurt += damage(u.kind, e.kind, g.sides[s].age)
+                u.cooldown = HIT_DELAY
+            }
+        }
+        .Raze => {
+            let b = g.buildings[t]
+            if walk(mut u, b.x, b.y, b.kind.radius() + u.kind.range()) && u.cooldown == 0 {
+                g.buildings[t].hurt += u.kind.siege(g.sides[s].age)
+                u.cooldown = HIT_DELAY
+            }
+        }
+    }
+    // `hurt` a pu changer pendant ce pas : ne pas l'écraser.
+    u.hurt = g.units[i].hurt
+    g.units[i] = u
+}
+
+/// Applique les dégâts du pas, puis libère ceux qui visaient un disparu.
+priv fn Game.settle(mut g: Game) {
+    for i in 0..UNITS {
+        if g.units[i].hp <= 0 { continue }
+        g.units[i].hp -= g.units[i].hurt
+        g.units[i].hurt = 0
+        if g.units[i].hp <= 0 { g.release(.Strike, i) }
+    }
+    for i in 0..BUILDINGS {
+        if g.buildings[i].hp <= 0 { continue }
+        g.buildings[i].hp -= g.buildings[i].hurt
+        if g.buildings[i].kind == .Forum && g.tick > FIRE_TICK { g.buildings[i].hp -= FIRE_DAMAGE }
+        g.buildings[i].hurt = 0
+        if g.buildings[i].hp <= 0 { g.release(.Raze, i) }
+    }
+}
+
+priv fn Game.release(mut g: Game, job: Job, target: u64) {
+    for j in 0..UNITS {
+        if g.units[j].hp > 0 && g.units[j].job == job && g.units[j].target.to_u64() == target {
+            g.units[j].job = if g.units[j].kind == .Villager { .Idle } else { .March }
+        }
+    }
+}
+
+/// Écarte les unités qui se chevauchent et les sort des bâtiments ; les villageois au travail passent partout.
+priv fn Game.jostle(mut g: Game) {
+    for i in 0..UNITS {
+        let u = g.units[i]
+        if u.hp <= 0 { continue }
+        if u.job != .Gather && u.job != .Return && u.job != .Build {
+            for j in (i + 1)..UNITS {
+                let v = g.units[j]
+                if v.hp <= 0 || v.job == .Gather || v.job == .Return || v.job == .Build { continue }
+                let dx = v.x - u.x
+                let dy = v.y - u.y
+                if dx > 224 || dx < -224 || dy > 224 || dy < -224 { continue }
+                let px: i32 = if dx >= 0 { 10 } else { -10 }
+                let py: i32 = if dy >= 0 { 10 } else { -10 }
+                u.x -= px
+                u.y -= py
+                g.units[j].x += px
+                g.units[j].y += py
+            }
+        }
+        for b in g.buildings {
+            if b.hp <= 0 { continue }
+            let r = b.kind.radius()
+            let d = distance(u.x, u.y, b.x, b.y)
+            if d >= r { continue }
+            let dx: i32 = if d == 0 { 1 } else { u.x - b.x }
+            let dy = u.y - b.y
+            let base = std.num.max(d, 1)
+            // Un peu de côté, pour contourner au lieu de buter.
+            u.x = b.x + dx * r / base - dy * 24 / base
+            u.y = b.y + dy * r / base + dx * 24 / base
+        }
+        g.units[i].x = std.num.clamp(u.x, 0, WIDTH)
+        g.units[i].y = std.num.clamp(u.y, 0, HEIGHT)
+    }
+}

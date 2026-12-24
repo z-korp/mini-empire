@@ -1,60 +1,244 @@
+/// État d'une partie, règles chiffrées et carte.
+/// Positions en seizièmes de pixel, durées en pas de 1/20 s, tout en entiers : même graine, même partie.
+/// La mémoire appartient à l'hôte : JavaScript alloue un `Game`, le prête à chaque appel et le lit comme un `Int32Array`.
 namespace mini
 
-/// Positions en seizièmes de pixel, temps en pas de 1/20 s.
+pub const WIDTH: i32 = 15360
+pub const HEIGHT: i32 = 9600
+pub const UNITS: u64 = 80
+pub const BUILDINGS: u64 = 32
+pub const NODES: u64 = 12
+pub const QUEUE: i32 = 5
+pub const LOAD: i32 = 10
+/// À partir de ce pas, les deux forums brûlent : aucune partie ne s'éternise.
+pub const FIRE_TICK: i32 = 5000
+pub const FIRE_DAMAGE: i32 = 2
+/// Face à un joueur, l'ordinateur n'attaque pas avant ce pas.
+pub const TRUCE_TICK: i32 = 2400
+
 @repr(i32)
+@derive(Copy, Eq, Show)
+pub enum Kind { Villager, Spear, Archer, Cavalry }
+
+@repr(i32)
+@derive(Copy, Eq, Show)
+pub enum Site { Forum, House, Barracks }
+
+@repr(i32)
+@derive(Copy, Eq, Show)
+pub enum Resource { Food, Wood }
+
+/// `March` avance en engageant tout ennemi à portée de vue ; `Strike` vise une unité, `Raze` un bâtiment.
+@repr(i32)
+@derive(Copy, Eq, Show)
+pub enum Job { Idle, Move, March, Gather, Return, Build, Strike, Raze }
+
+/// Réponse à une commande.
+@repr(i32)
+@derive(Copy, Eq, Show)
+pub enum Answer { Done, Poor, Crowded, NoBarracks, Busy, BadPlace, Useless }
+
+/// Vivante si `hp > 0`. `x2`, `y2` : destination, ou poste à rejoindre après un combat.
+@repr(C)
 @derive(Copy, Eq)
-pub enum Order { Idle, Gather, Return }
-
-@repr(C)
-@derive(Copy)
-pub struct Unit { x: i32, y: i32, order: Order, carry: i32 }
-
-@repr(C)
-@derive(Copy)
-pub struct Game { tick: i32, wood: i32, units: [Unit; 2] }
-
-fn step_to(mut u: Unit, x: i32, y: i32, reach: i32) -> bool {
-    let dx = x - u.x
-    let dy = y - u.y
-    let d = std.f64.sqrt((dx * dx + dy * dy).to_f64()).to_i32()
-    if d <= reach { return true }
-    u.x += dx * 40 / d
-    u.y += dy * 40 / d
-    false
+pub struct Unit {
+    hp: i32 = 0
+    side: i32 = 0
+    kind: Kind = Kind.Villager
+    job: Job = Job.Idle
+    x: i32 = 0
+    y: i32 = 0
+    x2: i32 = 0
+    y2: i32 = 0
+    target: i32 = 0
+    node: i32 = 0
+    load: i32 = 0
+    cargo: Resource = Resource.Food
+    cooldown: i32 = 0
+    hurt: i32 = 0
 }
 
-@export("mini_size")
-pub fn size() -> u32 { std.mem.size_of<Game>().to_u32() }
-
-@export("mini_new")
-pub fn new_game(mut g: Game) {
-    g = Game { tick: 0, wood: 0, units: [Unit { x: 1600, y: 1600, order: .Gather, carry: 0 }; 2] }
+/// `left` : travail restant avant la mise en service. `queue` : articles commandés (voir `COST_FOOD`).
+@repr(C)
+@derive(Copy, Eq)
+pub struct Building {
+    hp: i32 = 0
+    side: i32 = 0
+    kind: Site = Site.House
+    x: i32 = 0
+    y: i32 = 0
+    left: i32 = 0
+    waiting: i32 = 0
+    progress: i32 = 0
+    cooldown: i32 = 0
+    aim: i32 = 0
+    hurt: i32 = 0
+    queue: [i32; 5] = [0; 5]
 }
 
-@export("mini_step")
-pub fn step(mut g: Game) {
-    g.tick += 1
-    for i in 0..1u64 {
-        let u = g.units[i]
-        match u.order {
-            .Idle => {}
-            .Gather => if step_to(mut u, 9600, 4800, 300) {
-                u.carry += 1
-                if u.carry == 10 { u.order = .Return }
-            }
-            .Return => if step_to(mut u, 1600, 1600, 300) {
-                g.wood += u.carry
-                u.carry = 0
-                u.order = .Gather
-            }
+@repr(C)
+@derive(Copy, Eq)
+pub struct Node { amount: i32 = 0, kind: Resource = Resource.Food, x: i32 = 0, y: i32 = 0 }
+
+/// Un camp. `auto` : 0 un joueur, 1 l'ordinateur, 2 l'ordinateur ménageant un joueur. Le tempérament de l'ordinateur (`villagers`, `wave`, `taste`, `counter`) est tiré de la graine.
+@repr(C)
+@derive(Copy, Eq)
+pub struct Side {
+    food: i32 = 200
+    wood: i32 = 150
+    age: i32 = 1
+    auto: i32 = 0
+    villagers: i32 = 0
+    wave: i32 = 0
+    counter: i32 = 0
+    taste: [i32; 3] = [0; 3]
+    trained: [i32; 4] = [0; 4]
+}
+
+/// `winner` : 0 en cours, 1 ou 2 pour le camp vainqueur, 3 si les deux forums tombent ensemble.
+@repr(C)
+@derive(Eq)
+pub struct Game {
+    rng: u64 = 0
+    tick: i32 = 0
+    winner: i32 = 0
+    sides: [Side; 2] = [Side {}; 2]
+    units: [Unit; 80] = [Unit {}; 80]
+    buildings: [Building; 32] = [Building {}; 32]
+    nodes: [Node; 12] = [Node {}; 12]
+}
+
+// Articles : 0 à 3 les unités dans l'ordre de `Kind`, 4 le passage d'âge, 5 la maison, 6 la caserne.
+pub const AGE: i32 = 4
+const COST_FOOD: [i32; 7] = [50, 40, 30, 70, 150, 0, 0]
+const COST_WOOD: [i32; 7] = [0, 20, 40, 30, 100, 40, 100]
+/// Durée de production, ou travail d'un villageois pour un bâtiment.
+const DELAY: [i32; 7] = [110, 130, 130, 160, 400, 200, 360]
+
+const HP: [i32; 4] = [30, 60, 40, 75]
+const ATTACK: [i32; 4] = [2, 6, 6, 7]
+const SIEGE: [i32; 4] = [1, 12, 6, 10]
+const RANGE: [i32; 4] = [160, 224, 1440, 224]
+const SPEED: [i32; 4] = [40, 36, 36, 60]
+
+pub fn Kind.at(k: Kind) -> u64 {
+    match k { .Villager => 0, .Spear => 1, .Archer => 2, .Cavalry => 3 }
+}
+
+pub fn Kind.of(item: i32) -> Kind {
+    match item { 1 => .Spear, 2 => .Archer, 3 => .Cavalry, _ => .Villager }
+}
+
+pub fn Kind.speed(k: Kind) -> i32 { SPEED[k.at()] }
+pub fn Kind.range(k: Kind) -> i32 { RANGE[k.at()] }
+pub fn Kind.siege(k: Kind, age: i32) -> i32 { aged(SIEGE[k.at()], age) }
+
+/// Lancier > cavalier > archer > lancier.
+pub fn Kind.beats(a: Kind, b: Kind) -> bool {
+    (a == .Spear && b == .Cavalry) || (a == .Cavalry && b == .Archer) || (a == .Archer && b == .Spear)
+}
+
+/// Le second âge ajoute un quart à la vie et à l'attaque.
+fn aged(n: i32, age: i32) -> i32 { if age > 1 { n * 5 / 4 } else { n } }
+
+pub fn max_hp(k: Kind, age: i32) -> i32 { aged(HP[k.at()], age) }
+
+pub fn damage(a: Kind, b: Kind, age: i32) -> i32 {
+    let base = aged(ATTACK[a.at()], age)
+    if a.beats(b) { base * 2 } else { base }
+}
+
+pub fn Site.radius(s: Site) -> i32 {
+    match s { .Forum => 544, .House => 288, .Barracks => 416 }
+}
+
+pub fn Site.max_hp(s: Site) -> i32 {
+    match s { .Forum => 1400, .House => 250, .Barracks => 500 }
+}
+
+pub fn distance(ax: i32, ay: i32, bx: i32, by: i32) -> i32 {
+    let dx = (ax - bx).to_i64()
+    let dy = (ay - by).to_i64()
+    std.f64.sqrt((dx * dx + dy * dy).to_f64()).to_i32()
+}
+
+/// Un nombre dans `0..n`, tiré de la graine de la partie.
+pub fn Game.roll(mut g: Game, n: i32) -> i32 {
+    let r = std.rand.Rng { state: g.rng }
+    let v = r.below(n.to_u64())
+    g.rng = r.state
+    v.to_i32()
+}
+
+pub fn Game.owns(g: Game, i: u64, side: i32) -> bool { g.units[i].hp > 0 && g.units[i].side == side }
+
+/// Unités vivantes et commandées.
+pub fn Game.population(g: Game, side: i32) -> i32 {
+    let n: i32 = 0
+    for i in 0..UNITS { if g.owns(i, side) { n += 1 } }
+    for b in g.buildings {
+        if b.hp > 0 && b.side == side {
+            for q in 0..b.waiting.to_u64() { if b.queue[q] != AGE { n += 1 } }
         }
-        g.units[i] = u
     }
+    n
 }
 
-test "un villageois rapporte du bois" {
-    let g = Game { tick: 0, wood: 0, units: [Unit { x: 0, y: 0, order: .Idle, carry: 0 }; 2] }
-    new_game(mut g)
-    for _ in 0..600u64 { step(mut g) }
-    assert g.wood > 0
+/// Le forum loge 8 habitants, chaque maison 6, avec un plafond de 36.
+pub fn Game.housing(g: Game, side: i32) -> i32 {
+    let n: i32 = 0
+    for b in g.buildings {
+        if b.hp > 0 && b.side == side && b.left == 0 {
+            n += match b.kind { .Forum => 8, .House => 6, .Barracks => 0 }
+        }
+    }
+    std.num.min(n, 36)
+}
+
+pub fn Game.add_unit(mut g: Game, side: i32, kind: Kind, x: i32, y: i32) -> Option<u64> {
+    for i in 0..UNITS {
+        if g.units[i].hp <= 0 {
+            let hp = max_hp(kind, g.sides[side.to_u64()].age)
+            g.units[i] = Unit { hp, side, kind, x, y, x2: x, y2: y }
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+/// Carte fixe, symétrique par rapport au centre : (type, réserve, x, y) en pixels pour la moitié du premier camp.
+const LAND: [(Resource, i32, i32, i32); 6] = [
+    (Resource.Food, 800, 60, 350),
+    (Resource.Food, 800, 265, 530),
+    (Resource.Wood, 800, 60, 550),
+    (Resource.Wood, 800, 205, 325),
+    (Resource.Food, 1200, 400, 440),
+    (Resource.Wood, 1200, 400, 215),
+]
+
+/// Nouvelle partie. `auto` vaut 1 si l'ordinateur joue aussi le premier camp.
+pub fn Game.start(seed: u64, auto: i32) -> Game {
+    let g = Game { rng: seed }
+    for i in 0..6u64 {
+        let (kind, amount, x, y) = LAND[i]
+        g.nodes[i * 2] = Node { amount, kind, x: x * 16, y: y * 16 }
+        g.nodes[i * 2 + 1] = Node { amount, kind, x: WIDTH - x * 16, y: HEIGHT - y * 16 }
+    }
+    for s in 0..2u64 {
+        let side = s.to_i32()
+        let x: i32 = if s == 0 { 2240 } else { WIDTH - 2240 }
+        let y: i32 = if s == 0 { 7200 } else { HEIGHT - 7200 }
+        g.buildings[s] = Building { hp: Site.Forum.max_hp(), side, kind: .Forum, x, y }
+        g.sides[s].auto = if s == 0 { auto } else if auto == 0 { 2 } else { 1 }
+        g.sides[s].villagers = 9 + g.roll(6)
+        g.sides[s].wave = 4 + g.roll(6)
+        g.sides[s].counter = 30 + g.roll(50)
+        for k in 0..3u64 { g.sides[s].taste[k] = 1 + g.roll(4) }
+        for n in 0..4u64 {
+            let off = (n.to_i32() * 2 - 3) * 160
+            let toward: i32 = if s == 0 { -720 } else { 720 }
+            if g.add_unit(side, .Villager, x + off, y + toward) is .Some(u) { g.employ(u) }
+        }
+    }
+    g
 }
