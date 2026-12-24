@@ -1,4 +1,4 @@
-/// Mode sans affichage : l'ordinateur joue contre lui-même. `mini [PARTIES] [PREMIÈRE_GRAINE]`.
+/// Headless mode: the computer plays itself. `mini [GAMES] [FIRST_SEED]`.
 namespace mini
 
 @derive(Copy)
@@ -13,8 +13,9 @@ pub fn play(seed: u64) -> Outcome {
 }
 
 fn percent(part: u64, whole: u64) -> str {
-    let tenths = part * 1000 / std.num.max(whole, 1)
-    "${tenths / 10},${tenths % 10} %"
+    let all = std.num.max(whole, 1)
+    let tenths = (part * 1000 + all / 2) / all
+    "${tenths / 10}.${tenths % 10}%"
 }
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Clock } {
@@ -42,19 +43,19 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Clock } {
     let army = trained[1] + trained[2] + trained[3]
     let mean = ticks / std.num.max(games, 1) / 20
     let out = """
-        parties            $games (graines $first et suivantes)
-        durée du calcul    $ms ms
-        durée moyenne      ${mean / 60} min ${mean % 60} s de jeu
-        victoires bleu     ${wins[1]} (${percent(wins[1], games)})
-        victoires rouge    ${wins[2]} (${percent(wins[2], games)})
-        égalités           ${wins[3]} (${percent(wins[3], games)})
-        fin par le feu     $fire (${percent(fire, games)})
-        camps au 2e âge    ${percent(aged, games * 2)}
-        villageois formés  ${trained[0]}
-        lanciers           ${trained[1]} (${percent(trained[1], army)} des soldats)
-        archers            ${trained[2]} (${percent(trained[2], army)})
-        cavaliers          ${trained[3]} (${percent(trained[3], army)})
-        parties par minute de fin : 0-1 ${minutes[0]}, 1-2 ${minutes[1]}, 2-3 ${minutes[2]}, 3-4 ${minutes[3]}, 4-5 ${minutes[4]}, 5+ ${minutes[5]}
+        games            $games (seeds from $first)
+        computed in      $ms ms
+        average length   ${mean / 60} min ${mean % 60} s of game time
+        blue wins        ${wins[1]} (${percent(wins[1], games)})
+        red wins         ${wins[2]} (${percent(wins[2], games)})
+        draws            ${wins[3]} (${percent(wins[3], games)})
+        ended after fire $fire (${percent(fire, games)})
+        sides at age 2   ${percent(aged, games * 2)}
+        villagers        ${trained[0]}
+        spearmen         ${trained[1]} (${percent(trained[1], army)} of soldiers)
+        archers          ${trained[2]} (${percent(trained[2], army)})
+        cavalry          ${trained[3]} (${percent(trained[3], army)})
+        games by minute  0-1: ${minutes[0]}, 1-2: ${minutes[1]}, 2-3: ${minutes[2]}, 3-4: ${minutes[3]}, 4-5: ${minutes[4]}, 5+: ${minutes[5]}
 
         """
     try { std.sys.Stdio.write_out(out)?; 0 } catch { std.sys.IoError { .. } => 1 }

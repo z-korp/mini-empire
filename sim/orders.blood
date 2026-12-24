@@ -1,4 +1,4 @@
-/// Commandes communes au joueur et à l'ordinateur : mêmes coûts, mêmes refus.
+/// Commands shared by the player and the computer: same costs, same refusals.
 namespace mini
 
 priv fn Game.pay(mut g: Game, side: i32, item: i32) -> bool {
@@ -10,17 +10,17 @@ priv fn Game.pay(mut g: Game, side: i32, item: i32) -> bool {
     true
 }
 
-/// Commande une unité (0 à 3) ou le passage d'âge (4) au bâtiment le moins chargé.
+/// Orders a unit (0 to 3) or aging up (4) at the least busy building.
 pub fn Game.train(mut g: Game, side: i32, item: i32) -> Answer {
     if item < 0 || item > AGE { return .Useless }
     if item == AGE {
-        let forum = g.buildings[side.to_u64()]
+        let center = g.buildings[side.to_u64()]
         if g.sides[side.to_u64()].age > 1 { return .Useless }
-        for q in 0..forum.waiting.to_u64() { if forum.queue[q] == AGE { return .Useless } }
+        for q in 0..center.waiting.to_u64() { if center.queue[q] == AGE { return .Useless } }
     } else if g.population(side) >= g.housing(side) {
         return .Crowded
     }
-    let wanted: Site = if item == 0 || item == AGE { .Forum } else { .Barracks }
+    let wanted: Site = if item == 0 || item == AGE { .TownCenter } else { .Barracks }
     let best: Option<u64> = .None
     let least: i32 = QUEUE
     let seen = false
@@ -54,9 +54,9 @@ pub fn Game.fits(g: Game, kind: Site, x: i32, y: i32) -> bool {
     true
 }
 
-/// Pose un chantier et y envoie le villageois libre le plus proche.
+/// Places a building site and sends the nearest free villager to it.
 pub fn Game.build(mut g: Game, side: i32, kind: Site, x: i32, y: i32) -> Answer {
-    if kind == .Forum { return .Useless }
+    if kind == .TownCenter { return .Useless }
     if !g.fits(kind, x, y) { return .BadPlace }
     let builder: Option<u64> = .None
     let near: i32 = 1_000_000
@@ -81,7 +81,7 @@ pub fn Game.build(mut g: Game, side: i32, kind: Site, x: i32, y: i32) -> Answer 
     .Busy
 }
 
-/// Envoie un villageois vers la réserve non vide la plus proche de ce type, sinon de l'autre.
+/// Sends a villager to the nearest non-empty resource of this kind, or else of the other kind.
 pub fn Game.gather(mut g: Game, i: u64, kind: Resource) {
     let u = g.units[i]
     let best: i32 = -1
@@ -107,7 +107,7 @@ priv fn Game.harvest(mut g: Game, i: u64, node: i32) {
     g.units[i].job = .Gather
 }
 
-/// Donne du travail à un villageois : la ressource que son camp récolte le moins.
+/// Gives a villager work: the resource its side gathers least.
 pub fn Game.employ(mut g: Game, i: u64) {
     let food: i32 = 0
     let wood: i32 = 0
@@ -122,8 +122,8 @@ pub fn Game.employ(mut g: Game, i: u64) {
 
 const SPREAD: [i32; 5] = [0, 1, -1, 2, -2]
 
-/// Clic droit : attaque, récolte, chantier ou déplacement selon ce qui se trouve au point visé.
-/// `rank` place l'unité dans le groupe pour que les soldats ne visent pas tous le même point.
+/// Right click: attack, gather, build or move, depending on what is at the point.
+/// `rank` places the unit in its group so that soldiers do not all aim for the same spot.
 pub fn Game.order(mut g: Game, i: u64, x: i32, y: i32, rank: i32) {
     let u = g.units[i]
     let worker = u.kind == .Villager
@@ -145,7 +145,7 @@ pub fn Game.order(mut g: Game, i: u64, x: i32, y: i32, rank: i32) {
             g.units[i] = Unit { job: .Build, target: t.to_i32(), ..u }
             return
         }
-        if worker && b.kind == .Forum && u.load > 0 {
+        if worker && b.kind == .TownCenter && u.load > 0 {
             g.units[i].job = .Return
             return
         }
@@ -164,7 +164,7 @@ pub fn Game.order(mut g: Game, i: u64, x: i32, y: i32, rank: i32) {
     g.units[i] = Unit { job: if worker { .Move } else { .March }, x2, y2, ..u }
 }
 
-/// Coût d'un article en nourriture ou en bois.
+/// The food or wood cost of an item.
 pub fn cost(item: u64, wood: bool) -> i32 { if wood { COST_WOOD[item] } else { COST_FOOD[item] } }
 
 pub fn delay(item: u64) -> i32 { DELAY[item] }

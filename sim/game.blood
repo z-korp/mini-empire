@@ -1,6 +1,6 @@
-/// État d'une partie, règles chiffrées et carte.
-/// Positions en seizièmes de pixel, durées en pas de 1/20 s, tout en entiers : même graine, même partie.
-/// La mémoire appartient à l'hôte : JavaScript alloue un `Game`, le prête à chaque appel et le lit comme un `Int32Array`.
+/// Game state, rule numbers and map.
+/// Positions in sixteenths of a pixel, durations in 1/20 s ticks, all integers: same seed, same game.
+/// The host owns the memory: JavaScript allocates one `Game`, lends it to every call and reads it as an `Int32Array`.
 namespace mini
 
 pub const WIDTH: i32 = 15360
@@ -10,10 +10,10 @@ pub const BUILDINGS: u64 = 32
 pub const NODES: u64 = 12
 pub const QUEUE: i32 = 5
 pub const LOAD: i32 = 10
-/// À partir de ce pas, les deux forums brûlent : aucune partie ne s'éternise.
+/// From this tick on both town centers burn, so no game drags on.
 pub const FIRE_TICK: i32 = 5000
 pub const FIRE_DAMAGE: i32 = 2
-/// Face à un joueur, l'ordinateur n'attaque pas avant ce pas.
+/// Against a human, the computer does not attack before this tick.
 pub const TRUCE_TICK: i32 = 2400
 
 @repr(i32)
@@ -22,23 +22,23 @@ pub enum Kind { Villager, Spear, Archer, Cavalry }
 
 @repr(i32)
 @derive(Copy, Eq, Show)
-pub enum Site { Forum, House, Barracks }
+pub enum Site { TownCenter, House, Barracks }
 
 @repr(i32)
 @derive(Copy, Eq, Show)
 pub enum Resource { Food, Wood }
 
-/// `March` avance en engageant tout ennemi à portée de vue ; `Strike` vise une unité, `Raze` un bâtiment.
+/// `March` advances and engages any enemy in sight; `Strike` targets a unit, `Raze` a building.
 @repr(i32)
 @derive(Copy, Eq, Show)
 pub enum Job { Idle, Move, March, Gather, Return, Build, Strike, Raze }
 
-/// Réponse à une commande.
+/// The answer to a command.
 @repr(i32)
 @derive(Copy, Eq, Show)
 pub enum Answer { Done, Poor, Crowded, NoBarracks, Busy, BadPlace, Useless }
 
-/// Vivante si `hp > 0`. `x2`, `y2` : destination, ou poste à rejoindre après un combat.
+/// Alive if `hp > 0`. `x2`, `y2`: destination, or the post to return to after a fight.
 @repr(C)
 @derive(Copy, Eq)
 pub struct Unit {
@@ -58,7 +58,7 @@ pub struct Unit {
     hurt: i32 = 0
 }
 
-/// `left` : travail restant avant la mise en service. `queue` : articles commandés (voir `COST_FOOD`).
+/// `left`: work left before the building is usable. `queue`: ordered items (see `COST_FOOD`).
 @repr(C)
 @derive(Copy, Eq)
 pub struct Building {
@@ -80,7 +80,7 @@ pub struct Building {
 @derive(Copy, Eq)
 pub struct Node { amount: i32 = 0, kind: Resource = Resource.Food, x: i32 = 0, y: i32 = 0 }
 
-/// Un camp. `auto` : 0 un joueur, 1 l'ordinateur, 2 l'ordinateur ménageant un joueur. Le tempérament de l'ordinateur (`villagers`, `wave`, `taste`, `counter`) est tiré de la graine.
+/// One side. `auto`: 0 a human, 1 the computer, 2 the computer going easy on a human. The temper of the computer (`villagers`, `wave`, `taste`, `counter`) comes from the seed.
 @repr(C)
 @derive(Copy, Eq)
 pub struct Side {
@@ -95,7 +95,7 @@ pub struct Side {
     trained: [i32; 4] = [0; 4]
 }
 
-/// `winner` : 0 en cours, 1 ou 2 pour le camp vainqueur, 3 si les deux forums tombent ensemble.
+/// `winner`: 0 while playing, 1 or 2 for the winning side, 3 if both town centers fall together.
 @repr(C)
 @derive(Eq)
 pub struct Game {
@@ -108,11 +108,11 @@ pub struct Game {
     nodes: [Node; 12] = [Node {}; 12]
 }
 
-// Articles : 0 à 3 les unités dans l'ordre de `Kind`, 4 le passage d'âge, 5 la maison, 6 la caserne.
+// Items: 0 to 3 are the units in `Kind` order, 4 is aging up, 5 the house, 6 the barracks.
 pub const AGE: i32 = 4
 const COST_FOOD: [i32; 7] = [50, 40, 30, 70, 150, 0, 0]
 const COST_WOOD: [i32; 7] = [0, 20, 40, 30, 100, 40, 100]
-/// Durée de production, ou travail d'un villageois pour un bâtiment.
+/// Production time, or villager work for a building.
 const DELAY: [i32; 7] = [110, 130, 130, 160, 400, 200, 360]
 
 const HP: [i32; 4] = [30, 60, 40, 75]
@@ -133,12 +133,12 @@ pub fn Kind.speed(k: Kind) -> i32 { SPEED[k.at()] }
 pub fn Kind.range(k: Kind) -> i32 { RANGE[k.at()] }
 pub fn Kind.siege(k: Kind, age: i32) -> i32 { aged(SIEGE[k.at()], age) }
 
-/// Lancier > cavalier > archer > lancier.
+/// Spearman > cavalry > archer > spearman.
 pub fn Kind.beats(a: Kind, b: Kind) -> bool {
     (a == .Spear && b == .Cavalry) || (a == .Cavalry && b == .Archer) || (a == .Archer && b == .Spear)
 }
 
-/// Le second âge ajoute un quart à la vie et à l'attaque.
+/// The second age adds a quarter to health and attack.
 fn aged(n: i32, age: i32) -> i32 { if age > 1 { n * 5 / 4 } else { n } }
 
 pub fn max_hp(k: Kind, age: i32) -> i32 { aged(HP[k.at()], age) }
@@ -149,11 +149,11 @@ pub fn damage(a: Kind, b: Kind, age: i32) -> i32 {
 }
 
 pub fn Site.radius(s: Site) -> i32 {
-    match s { .Forum => 544, .House => 288, .Barracks => 416 }
+    match s { .TownCenter => 544, .House => 288, .Barracks => 416 }
 }
 
 pub fn Site.max_hp(s: Site) -> i32 {
-    match s { .Forum => 1400, .House => 250, .Barracks => 500 }
+    match s { .TownCenter => 1400, .House => 250, .Barracks => 500 }
 }
 
 pub fn distance(ax: i32, ay: i32, bx: i32, by: i32) -> i32 {
@@ -162,7 +162,7 @@ pub fn distance(ax: i32, ay: i32, bx: i32, by: i32) -> i32 {
     std.f64.sqrt((dx * dx + dy * dy).to_f64()).to_i32()
 }
 
-/// Un nombre dans `0..n`, tiré de la graine de la partie.
+/// A number in `0..n`, drawn from the game's seed.
 pub fn Game.roll(mut g: Game, n: i32) -> i32 {
     let r = std.rand.Rng { state: g.rng }
     let v = r.below(n.to_u64())
@@ -172,7 +172,7 @@ pub fn Game.roll(mut g: Game, n: i32) -> i32 {
 
 pub fn Game.owns(g: Game, i: u64, side: i32) -> bool { g.units[i].hp > 0 && g.units[i].side == side }
 
-/// Unités vivantes et commandées.
+/// Living and ordered units.
 pub fn Game.population(g: Game, side: i32) -> i32 {
     let n: i32 = 0
     for i in 0..UNITS { if g.owns(i, side) { n += 1 } }
@@ -184,12 +184,12 @@ pub fn Game.population(g: Game, side: i32) -> i32 {
     n
 }
 
-/// Le forum loge 8 habitants, chaque maison 6, avec un plafond de 36.
+/// The town center houses 8, each house 6, up to 36.
 pub fn Game.housing(g: Game, side: i32) -> i32 {
     let n: i32 = 0
     for b in g.buildings {
         if b.hp > 0 && b.side == side && b.left == 0 {
-            n += match b.kind { .Forum => 8, .House => 6, .Barracks => 0 }
+            n += match b.kind { .TownCenter => 8, .House => 6, .Barracks => 0 }
         }
     }
     std.num.min(n, 36)
@@ -206,7 +206,7 @@ pub fn Game.add_unit(mut g: Game, side: i32, kind: Kind, x: i32, y: i32) -> Opti
     .None
 }
 
-/// Carte fixe, symétrique par rapport au centre : (type, réserve, x, y) en pixels pour la moitié du premier camp.
+/// Fixed map, symmetric around the center: (kind, amount, x, y) in pixels for the half of the first side.
 const LAND: [(Resource, i32, i32, i32); 6] = [
     (Resource.Food, 800, 60, 350),
     (Resource.Food, 800, 265, 530),
@@ -216,7 +216,7 @@ const LAND: [(Resource, i32, i32, i32); 6] = [
     (Resource.Wood, 1200, 400, 215),
 ]
 
-/// Nouvelle partie. `auto` vaut 1 si l'ordinateur joue aussi le premier camp.
+/// A new game. `auto` is 1 if the computer also plays the first side.
 pub fn Game.start(seed: u64, auto: i32) -> Game {
     let g = Game { rng: seed }
     for i in 0..6u64 {
@@ -228,7 +228,7 @@ pub fn Game.start(seed: u64, auto: i32) -> Game {
         let side = s.to_i32()
         let x: i32 = if s == 0 { 2240 } else { WIDTH - 2240 }
         let y: i32 = if s == 0 { 7200 } else { HEIGHT - 7200 }
-        g.buildings[s] = Building { hp: Site.Forum.max_hp(), side, kind: .Forum, x, y }
+        g.buildings[s] = Building { hp: Site.TownCenter.max_hp(), side, kind: .TownCenter, x, y }
         g.sides[s].auto = if s == 0 { auto } else if auto == 0 { 2 } else { 1 }
         g.sides[s].villagers = 9 + g.roll(6)
         g.sides[s].wave = 4 + g.roll(6)

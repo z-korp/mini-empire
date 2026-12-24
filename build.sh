@@ -1,5 +1,5 @@
 #!/bin/sh
-# À lancer dans WSL ou Linux. Copie les sources hors de /mnt/c (trop lent), vérifie, teste, produit web/mini.wasm.
+# Run in WSL or Linux. Copies the sources out of /mnt/c (too slow), checks, tests and builds web/mini.wasm.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 export PATH="$HOME/.blood/bin:$HOME/llvm/bin:$PATH"

@@ -1,10 +1,28 @@
-// Affichage et entrées. Toutes les règles sont dans sim/*.blood.
+// Display and input. All the rules live in sim/*.blood.
+const $ = id => document.getElementById(id)
+
+/** Anonymous counter (functions/api/count). If it fails or is blocked, the game is unaffected. */
+function tally(event) {
+  try { navigator.sendBeacon('api/count/' + event) } catch {}
+}
+tally('open')
+
+if (!matchMedia('(any-pointer: fine)').matches) {
+  const video = document.querySelector('#mobile video')
+  video.src = 'gameplay.mp4'
+  $('mobile').hidden = false
+  await new Promise(resolve => { $('mouse').onclick = resolve })
+  video.pause()
+  $('mobile').hidden = true
+}
+document.querySelector('main').hidden = false
+
 const { instance } = await WebAssembly.instantiateStreaming(fetch('mini.wasm'))
 const sim = instance.exports
 
-// Disposition de `Game` (sim/game.blood), en entiers de 32 bits.
+// Layout of `Game` (sim/game.blood), in 32-bit integers.
 const TICK = 2, WINNER = 3, SIDES = 4, SIDE = 14, UNITS = 32, UNIT = 14, BUILDINGS = 1152, BUILDING = 16, NODES = 1664, NODE = 4, END = 1712
-if (sim.mini_size() !== END * 4) throw new Error('mini.wasm et game.js ne correspondent pas')
+if (sim.mini_size() !== END * 4) throw new Error('mini.wasm and game.js do not match')
 const game = sim.blood_alloc(END * 4, 16) >>> 0
 const read = () => new Int32Array(sim.memory.buffer, game, END)
 
@@ -13,15 +31,15 @@ const building = (s, i) => { const [hp, side, kind, x, y, left, waiting, progres
 const units = s => Array.from({ length: 80 }, (_, i) => unit(s, i)).filter(u => u.hp > 0)
 const buildings = s => Array.from({ length: 32 }, (_, i) => building(s, i)).filter(b => b.hp > 0)
 
-const STRIKE = 6, RAZE = 7
+const GATHER = 3, STRIKE = 6, RAZE = 7
 const FIRE_TICK = 5000
-const NAMES = ['Villageois', 'Lancier', 'Archer', 'Cavalier', 'Second âge', 'Maison', 'Caserne']
-const KEYS = ['V', 'L', 'A', 'C', 'E', 'M', 'K']
-const ANSWERS = ['', 'Pas assez de ressources.', 'Population au maximum : bâtissez une maison.', 'Il faut une caserne terminée.', 'File pleine, ou aucun villageois libre.', 'Emplacement impossible.', 'Déjà lancé.']
+const NAMES = ['Villager', 'Spearman', 'Archer', 'Cavalry', 'Age up', 'House', 'Barracks']
+const PLURALS = ['villagers', 'spearmen', 'archers', 'cavalry']
+const KEYS = ['V', 'S', 'A', 'C', 'U', 'H', 'B']
+const ANSWERS = ['', 'Not enough resources.', 'Population limit reached: build a house.', 'You need a finished barracks.', 'Queue full, or no free villager.', "Can't build there.", 'Already started.']
 const TEAM = [['#2f62d0', '#9dbcf5'], ['#c8372d', '#f5aaa0']]
 const RADIUS = [34, 18, 26], SITE_HP = [1400, 250, 500]
 
-const $ = id => document.getElementById(id)
 const canvas = $('map'), ctx = canvas.getContext('2d'), panel = $('panel')
 ctx.scale(2, 2)
 
@@ -31,7 +49,7 @@ let selected = new Set(), drag = null, placing = 0, mouse = { x: 0, y: 0 }
 
 const buttons = NAMES.map((name, item) => {
   const b = document.createElement('button')
-  const costs = [[0, 'nourriture'], [1, 'bois']].map(([w, label]) => [sim.mini_cost(item, w), label]).filter(([n]) => n)
+  const costs = [[0, 'food'], [1, 'wood']].map(([w, label]) => [sim.mini_cost(item, w), label]).filter(([n]) => n)
   b.innerHTML = `${name} <kbd>${KEYS[item]}</kbd><small>${costs.map(c => c.join(' ')).join(', ')}</small>`
   b.onclick = () => use(item)
   $('info').before(b)
@@ -47,11 +65,11 @@ function say(text) {
 function use(item) {
   if (!running) return
   if (item >= 5) placing = placing === item ? 0 : item
-  else say(ANSWERS[sim.mini_train(game, item)] || `${NAMES[item]} : commandé.`)
+  else say(ANSWERS[sim.mini_train(game, item)] || `${NAMES[item]}: ordered.`)
 }
 
 function start() {
-  const seed = Number(new URLSearchParams(location.search).get('graine')) || crypto.getRandomValues(new Uint32Array(1))[0]
+  const seed = Number(new URLSearchParams(location.search).get('seed')) || crypto.getRandomValues(new Uint32Array(1))[0]
   sim.mini_new(game, seed, 0)
   before = now = read().slice()
   selected.clear()
@@ -61,21 +79,92 @@ function start() {
   running = true
   last = performance.now()
   panel.close()
+  tally('start')
+  if (!taught) teach(0)
 }
 
 function finish(winner) {
   running = false
-  $('title').textContent = ['', 'Victoire !', 'Défaite', 'Égalité'][winner]
-  const made = s => NAMES.slice(1, 4).map((n, k) => count(now[SIDES + s * SIDE + 11 + k], n)).join(', ')
-  $('text').innerHTML = `<p>${['', 'Le forum rouge est tombé', 'Votre forum est tombé', 'Les deux forums sont tombés ensemble'][winner]} après ${time(now[TICK])}.</p><p>Vous avez formé ${made(0)}.<br>L'ordinateur a formé ${made(1)}.</p>`
-  $('play').textContent = 'Rejouer'
+  teach(-1)
+  tally(['', 'win', 'loss', 'draw'][winner])
+  $('title').textContent = ['', 'Victory!', 'Defeat', 'Draw'][winner]
+  const made = s => [1, 2, 3].map(k => count(now[SIDES + s * SIDE + 10 + k], k)).join(', ')
+  $('text').innerHTML = `<p>${['', 'The red town center fell', 'Your town center fell', 'Both town centers fell together'][winner]} after ${time(now[TICK])}.</p><p>You trained ${made(0)}.<br>The computer trained ${made(1)}.</p>`
+  $('play').textContent = 'Play again'
   panel.showModal()
 }
 
-const count = (n, name) => `${n} ${name.toLowerCase()}${n > 1 && !name.endsWith('s') ? 's' : ''}`
+const count = (n, kind) => `${n} ${n === 1 ? NAMES[kind].toLowerCase() : PLURALS[kind]}`
 const time = ticks => `${Math.floor(ticks / 1200)}:${String(Math.floor(ticks / 20) % 60).padStart(2, '0')}`
 
-// ── Entrées ──
+// ── Tutorial ──
+
+const trained = () => now.subarray(SIDES + 11, SIDES + 14).reduce((a, b) => a + b, 0)
+const has = kind => buildings(now).some(b => b.side === 0 && b.kind === kind)
+const soldiers = () => mine().filter(u => u.kind > 0).length
+const mark = ok => ok ? '✓' : '○'
+let taught = false, paused = false, step = -1, harvested = false, assault = false
+
+const LESSONS = [
+  {
+    text: 'Click a villager, then <b>right-click</b> berries or trees to gather.',
+    progress: () => '',
+    done: () => harvested,
+    hint: [],
+  },
+  {
+    text: 'Train two villagers <kbd>V</kbd>. Build a house <kbd>H</kbd>, which holds 6 people, and a barracks <kbd>B</kbd>.',
+    progress: () => `Villagers ${mark(sim.mini_population(game) >= 6)} House ${mark(has(1))} Barracks ${mark(has(2))}`,
+    done: () => sim.mini_population(game) >= 6 && has(1) && has(2),
+    hint: [0, 5, 6],
+  },
+  {
+    text: 'Once the barracks is done, train three soldiers. Spearmen <kbd>S</kbd> beat cavalry <kbd>C</kbd>, cavalry beats archers <kbd>A</kbd>, archers beat spearmen.',
+    progress: () => `Soldiers trained: ${trained()} / 3`,
+    done: () => trained() >= 3,
+    hint: [1, 2, 3],
+  },
+  {
+    text: 'Gather about ten soldiers; you will need more houses. Drag a box around them, then <b>right-click</b> the red town center.',
+    progress: () => `Soldiers: ${soldiers()}`,
+    done: () => assault,
+    hint: [],
+  },
+]
+
+/** Shows a lesson; -1 closes the tutorial. The game waits until lesson 1 is done, then until any click or key. */
+function teach(n) {
+  step = n
+  paused = n >= 0
+  if (n === 0) harvested = assault = false
+  taught ||= n >= 0
+  $('tutorial').hidden = n < 0
+  if (n >= 0) $('lesson').innerHTML = `<b>${n + 1}/${LESSONS.length}</b> ${LESSONS[n].text}`
+}
+
+function follow() {
+  $('help').style.visibility = running && step < 0 ? 'visible' : 'hidden'
+  if (step < 0) return
+  if (LESSONS[step].done()) {
+    if (step + 1 < LESSONS.length) return teach(step + 1)
+    teach(-1)
+    tally('tutorial_done')
+    return say('Tutorial done. Your turn!')
+  }
+  const text = paused && step ? 'Paused: click to continue.' : LESSONS[step].progress()
+  if ($('progress').textContent !== text) $('progress').textContent = text
+}
+
+const resume = () => { if (step > 0) paused = false }
+addEventListener('pointerdown', resume)
+addEventListener('keydown', resume)
+$('help').onclick = () => teach(0)
+$('skip').onclick = () => {
+  teach(-1)
+  tally('tutorial_skip')
+}
+
+// ── Input ──
 
 const at = e => {
   const r = canvas.getBoundingClientRect()
@@ -88,7 +177,7 @@ canvas.onpointerdown = e => {
   mouse = at(e)
   if (placing) {
     const answer = sim.mini_build(game, placing, mouse.x * 16, mouse.y * 16)
-    say(ANSWERS[answer] || `${NAMES[placing]} : chantier posé.`)
+    say(ANSWERS[answer] || `${NAMES[placing]}: site placed.`)
     if (answer === 0) placing = 0
     return
   }
@@ -107,7 +196,7 @@ canvas.onpointerup = e => {
     hit = mine().filter(u => far(u) < 14).sort((a, b) => far(a) - far(b)).slice(0, 1)
   } else {
     hit = mine().filter(u => u.x / 16 >= x1 && u.x / 16 <= x2 && u.y / 16 >= y1 && u.y / 16 <= y2)
-    // Un rectangle qui contient des soldats laisse les villageois à leur travail.
+    // A box that contains soldiers leaves the villagers at work.
     if (hit.some(u => u.kind > 0)) hit = hit.filter(u => u.kind > 0)
   }
   selected = new Set(hit.map(u => u.i))
@@ -122,6 +211,9 @@ canvas.oncontextmenu = e => {
   let rank = 0
   for (const i of selected) sim.mini_order(game, i, p.x * 16, p.y * 16, rank++)
   orders.push({ ...p, life: 1 })
+  const sent = [...selected].map(i => unit(read(), i))
+  harvested ||= sent.some(u => u.kind === 0 && u.job === GATHER)
+  assault ||= sent.filter(u => u.kind > 0 && u.job === RAZE && u.target === 1).length >= 8
 }
 addEventListener('keydown', e => {
   if (e.key === 'Escape') placing = 0
@@ -131,12 +223,14 @@ addEventListener('keydown', e => {
 $('play').onclick = start
 panel.oncancel = e => e.preventDefault()
 
-// ── Dessin ──
+// ── Drawing ──
 
 const disc = (x, y, r, fill) => { ctx.fillStyle = fill; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill() }
 const shape = (points, fill) => { ctx.fillStyle = fill; ctx.beginPath(); points.forEach(([x, y]) => ctx.lineTo(x, y)); ctx.closePath(); ctx.fill() }
 const line = (x1, y1, x2, y2, color, width) => { ctx.strokeStyle = color; ctx.lineWidth = width; ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke() }
 const bar = (x, y, w, part, color) => { ctx.fillStyle = '#0007'; ctx.fillRect(x - w / 2, y, w, 4); ctx.fillStyle = color; ctx.fillRect(x - w / 2, y, w * Math.min(1, part), 4) }
+
+const ring = (x, y, r) => { ctx.strokeStyle = '#ffd75e'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x, y, r + 2 * Math.sin(performance.now() / 200), 0, 7); ctx.stroke() }
 
 function drawNode(n) {
   const [amount, kind, x16, y16] = now.subarray(NODES + n * NODE)
@@ -201,7 +295,7 @@ function drawUnit(u, part, old) {
   if (u.hp < max) bar(x, y - 23, 18, u.hp / max, u.side ? '#ff6b5e' : '#6fe07a')
 }
 
-// Une flèche part à chaque recharge : `cooldown` vaut 20 au moment du tir.
+// An arrow leaves on every reload: `cooldown` is 20 when the shot is fired.
 function drawArrow(from, to, cooldown) {
   if (!to || to.hp <= 0 || cooldown < 14) return
   const t = (21 - cooldown) / 7, x = (from.x + (to.x - from.x) * t) / 16, y = (from.y + (to.y - from.y) * t) / 16
@@ -226,6 +320,11 @@ function draw(part) {
   for (const u of all) drawUnit(u, part, unit(before, u.i))
   for (const u of all) if (u.kind === 2 && (u.job === STRIKE || u.job === RAZE)) drawArrow(u, u.job === STRIKE ? unit(now, u.target) : building(now, u.target), u.cooldown)
   for (const b of sites) if (b.kind === 0 && b.cooldown) drawArrow(b, unit(now, b.aim), b.cooldown)
+  if (step === 0) {
+    for (const u of all) if (u.side === 0) ring(u.x / 16, u.y / 16, 15)
+    for (const n of [0, 6]) ring(now[NODES + n * NODE + 2] / 16, now[NODES + n * NODE + 3] / 16, 32)
+  }
+  if (step === 3) ring(now[BUILDINGS + BUILDING + 3] / 16, now[BUILDINGS + BUILDING + 4] / 16, 46)
   orders = orders.filter(o => (o.life -= .03) > 0)
   for (const o of orders) { ctx.strokeStyle = `rgba(255,255,255,${o.life})`; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(o.x, o.y, 4 + 12 * o.life, 0, 7); ctx.stroke() }
   if (placing) {
@@ -241,22 +340,24 @@ function status() {
   $('wood').textContent = wood
   $('pop').textContent = `${sim.mini_population(game)} / ${sim.mini_housing(game)}`
   $('age').textContent = age
-  $('clock').textContent = tick > FIRE_TICK ? `${time(tick)} : les forums brûlent !` : `${time(tick)}, incendie à ${time(FIRE_TICK)}`
+  $('clock').textContent = tick > FIRE_TICK ? `${time(tick)}: the town centers are burning!` : `${time(tick)}, fire at ${time(FIRE_TICK)}`
   buttons.forEach((b, i) => {
     b.classList.toggle('poor', food < sim.mini_cost(i, 0) || wood < sim.mini_cost(i, 1) || (i === 4 && age > 1))
+    b.classList.toggle('hint', step >= 0 && LESSONS[step].hint.includes(i))
     b.classList.toggle('on', placing === i && i > 0)
   })
   if (performance.now() < hush) return
   const kinds = [0, 0, 0, 0]
   for (const u of mine()) if (selected.has(u.i)) kinds[u.kind]++
-  const list = kinds.map((n, k) => n && count(n, NAMES[k])).filter(Boolean).join(', ')
-  $('info').textContent = placing ? `${NAMES[placing]} : cliquez sur la carte, Échap pour annuler.` : list
+  const list = kinds.map((n, k) => n && count(n, k)).filter(Boolean).join(', ')
+  $('info').textContent = placing ? `${NAMES[placing]}: click on the map, Esc to cancel.` : list
 }
 
 function frame(t) {
   if (running) {
-    lag = Math.min(lag + t - last, 250)
+    lag = paused ? 0 : Math.min(lag + t - last, 250)
     last = t
+    if (paused) before = now = read().slice()
     while (lag >= 50 && !now[WINNER]) {
       before = now
       sim.mini_step(game)
@@ -266,6 +367,7 @@ function frame(t) {
     }
     if (now[WINNER]) finish(now[WINNER])
   }
+  follow()
   draw(running ? lag / 50 : 1)
   status()
   requestAnimationFrame(frame)

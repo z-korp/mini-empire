@@ -1,55 +1,123 @@
 # Mini Empire
 
-Petit jeu de stratégie temps réel dans le navigateur, joueur contre ordinateur, en 3 à 5 minutes.
-La simulation et l'ordinateur sont écrits en [Blood](https://github.com/anomalyco/blood) **0.0.22** (version figée dans `package.blood`) et compilés en WebAssembly. JavaScript ne fait que l'affichage et les entrées.
+A tiny real-time strategy game in the browser. You against the computer, 3 to 5 minutes per game.
+The simulation and the computer player are written in [Blood](https://github.com/anomalyco/blood) **0.0.22** (pinned in `package.blood`) and compiled to WebAssembly. JavaScript only handles display and input.
 
-![Une partie en cours](docs/partie.png)
+![A battle](docs/battle.png)
 
-## Jouer
+## Play
 
-Depuis Windows, avec Node, dans ce dossier :
+You need [Node](https://nodejs.org). On Windows, macOS or Linux, from this folder:
 
 ```
 node serve.mjs
 ```
 
-Puis ouvrir http://localhost:8080. Le wasm est dans le dépôt : rien à compiler.
-`http://localhost:8080/?graine=7` rejoue toujours contre le même adversaire.
+Then open http://localhost:8080. The wasm file is in the repository, so there is nothing to build.
+`http://localhost:8080/?seed=7` always starts the same game.
 
-| Action | Commande |
+| Action | Control |
 |---|---|
-| Sélectionner | clic ou rectangle (un rectangle qui contient des soldats ignore les villageois) |
-| Aller, récolter, bâtir, attaquer | clic droit |
-| Produire | boutons, ou `V` villageois, `L` lancier, `A` archer, `C` cavalier, `E` second âge |
-| Construire | `M` maison, `K` caserne, puis clic sur la carte |
+| Select | click, or drag a box (a box that contains soldiers ignores villagers) |
+| Move, gather, build, attack | right-click |
+| Train | buttons, or `V` villager, `S` spearman, `A` archer, `C` cavalry, `U` age up |
+| Build | `H` house, `B` barracks, then click on the map |
 
-Lancier bat cavalier, cavalier bat archer, archer bat lancier. Le premier forum qui tombe perd.
-À 4:10 les deux forums prennent feu, ce qui borne la durée des parties.
+Spearmen beat cavalry, cavalry beats archers, archers beat spearmen. The first town center to fall loses.
+At 4:10 both town centers catch fire, which keeps games short.
 
-## Compiler
+The first game starts with a short tutorial. **Skip** closes it and **Tutorial** brings it back. The game waits while you read.
 
-Sous WSL ou Linux x86-64 (AVX2), avec Blood 0.0.22 dans `~/.blood` et une archive LLVM officielle (clang et wasm-ld) dans `~/llvm` :
+## Build
 
+On Linux x86-64 with AVX2, or in WSL on Windows. `build.sh` expects Blood in `~/.blood`, and clang and wasm-ld in `~/llvm/bin`. Neither install needs root.
+
+Blood (read the script before running it):
+
+```sh
+curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/v0.0.22/tools/install/install.sh
+sh install.sh --version 0.0.22
 ```
+
+LLVM, if you don't already have clang 16 or newer with wasm-ld (a 2 GB download):
+
+```sh
+curl -fLO https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.8/LLVM-23.1.8-Linux-X64.tar.xz
+mkdir -p ~/llvm
+tar -xJf LLVM-23.1.8-Linux-X64.tar.xz -C ~/llvm --strip-components=1 --wildcards '*/bin/clang*' '*/bin/lld' '*/bin/wasm-ld' '*/bin/ld.lld' '*/bin/llvm-ar' '*/lib/clang/*'
+```
+
+To use another LLVM, set `BLOOD_CC` and `BLOOD_WASM_LD` to the paths of its clang and wasm-ld.
+
+Then:
+
+```sh
 sh build.sh
 ```
 
-Le script copie les sources dans `~/.cache/mini-empire` (hors de `/mnt/c`, plus lent), lance `blood check`, `blood test` et `blood lint`, puis produit `web/mini.wasm` et le binaire du mode automatique. `BLOOD_CC` et `BLOOD_WASM_LD` désignent un autre LLVM.
+The script copies the sources to `~/.cache/mini-empire`, runs `blood check`, `blood test` and `blood lint`, then writes `web/mini.wasm` and the headless binary.
 
-## L'ordinateur contre lui-même
+## Watch the computer play itself
 
+```sh
+~/.cache/mini-empire/mini 10000 1    # number of games, first seed
 ```
-~/.cache/mini-empire/mini 10000 1    # nombre de parties, première graine
+
+## Put it online
+
+The site is the `web/` folder plus one Cloudflare Pages Function, `functions/api/count/[event].js`. Nothing else is uploaded.
+
+First time only:
+
+```sh
+npx wrangler@4.177.0 login
+npx wrangler@4.177.0 d1 create mini-empire
 ```
 
-## Fichiers
+Copy the `database_id` it prints into `wrangler.toml`, then:
 
-- `sim/game.blood` : état, règles chiffrées, carte
-- `sim/orders.blood` : commandes et leurs refus
-- `sim/step.blood` : un pas de simulation (1/20 s)
-- `sim/ai.blood` : l'ordinateur
-- `sim/bridge.blood` : fonctions exportées vers JavaScript
-- `sim/main.blood` : mode sans affichage
-- `sim/game_tests.blood` : tests des règles
-- `web/` : affichage et entrées
-- `NOTES.md` : chiffres mesurés et retour d'expérience sur Blood
+```sh
+npx wrangler@4.177.0 d1 execute mini-empire --remote --file schema.sql
+npx wrangler@4.177.0 pages project create mini-empire --production-branch main
+```
+
+Every time, from this folder:
+
+```sh
+npx wrangler@4.177.0 pages deploy --branch main
+```
+
+If the address isn't https://mini-empire.pages.dev, change it in the `og:image` tag of `web/index.html`. It appears nowhere else in the site.
+
+### Usage counters
+
+The game counts page opens, games started, wins, losses, draws, and tutorials finished or skipped. The database only holds one total per day (UTC) and per event: no cookie, no identifier, no IP address, no user agent. If counting fails or is blocked, the game works the same. There is no protection against someone inflating the totals.
+
+Read the totals:
+
+```sh
+npx wrangler@4.177.0 d1 execute mini-empire --remote --command "SELECT day, event, total FROM counters ORDER BY day DESC, event"
+```
+
+### Try it locally
+
+```sh
+npx wrangler@4.177.0 d1 execute mini-empire --local --file schema.sql
+npx wrangler@4.177.0 pages dev
+node --test
+```
+
+Local counters live in `.wrangler/`. With `node serve.mjs`, nothing is counted.
+
+## Files
+
+- `sim/game.blood`: state, rule numbers, map
+- `sim/orders.blood`: commands and their refusals
+- `sim/step.blood`: one simulation tick (1/20 s)
+- `sim/ai.blood`: the computer player
+- `sim/bridge.blood`: functions exported to JavaScript
+- `sim/main.blood`: headless mode
+- `sim/game_tests.blood`: rule tests
+- `web/`: the site (display, input, tutorial)
+- `functions/`, `schema.sql`, `test/`: usage counters
+- `NOTES.md`: measurements and what using Blood was like

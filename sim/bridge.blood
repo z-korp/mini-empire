@@ -1,5 +1,5 @@
-/// Ce que JavaScript peut appeler. Le joueur ne commande que le camp 0.
-/// Un `@export` ne peut pas être appelé depuis Blood : ce fichier ne fait que transmettre.
+/// What JavaScript can call. The player only commands side 0.
+/// An `@export` cannot be called from Blood: this file only forwards.
 namespace mini
 
 @export("mini_size")

@@ -1,4 +1,4 @@
-/// Mini Empire : la simulation du jeu, sans accès au système hormis l'horloge et la sortie du mode automatique.
+/// Mini Empire: the game simulation. The system is only used by the headless mode, for its clock and output.
 Package {
     name: "mini"
     entry: "mini.main"

@@ -1,0 +1,9 @@
+name = "mini-empire"
+pages_build_output_dir = "web"
+compatibility_date = "2026-12-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "mini-empire"
+# Replace with the id printed by `wrangler d1 create mini-empire`.
+database_id = "00000000-0000-0000-0000-000000000000"

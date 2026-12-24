@@ -1,4 +1,4 @@
-/// L'ordinateur : une décision par seconde, ou toutes les deux secondes face à un joueur, avec les mêmes commandes que le joueur.
+/// The computer player: one decision per second, or every two seconds against a human, using the same commands as the player.
 namespace mini
 
 pub fn Game.think(mut g: Game, side: i32) {
@@ -42,7 +42,7 @@ pub fn Game.think(mut g: Game, side: i32) {
     }
 
     if villagers < g.sides[s].villagers && g.buildings[s].waiting == 0 { let _ = g.train(side, 0) }
-    // Dès quatre soldats, le passage d'âge est prioritaire sur les soldats.
+    // From four soldiers on, aging up comes before more soldiers.
     let saving = g.sides[s].age == 1 && army >= 4
     if saving { let _ = g.train(side, AGE) }
     if barracks > 0 && (!saving || g.sides[s].food > 300) {
@@ -67,7 +67,7 @@ pub fn Game.think(mut g: Game, side: i32) {
     }
 }
 
-/// Déplace un villageois vers la ressource qui manque.
+/// Moves one villager to the resource that is running short.
 priv fn Game.balance(mut g: Game, side: i32, villagers: i32, eaters: i32) {
     let s = side.to_u64()
     let gap = g.sides[s].food - g.sides[s].wood
@@ -82,7 +82,7 @@ priv fn Game.balance(mut g: Game, side: i32, villagers: i32, eaters: i32) {
     }
 }
 
-/// Contre l'unité adverse la plus nombreuse, ou suit son goût.
+/// Counters the most common enemy unit, or follows its own taste.
 priv fn Game.choose(mut g: Game, side: i32, foes: [i32; 4]) -> i32 {
     let mine = g.sides[side.to_u64()]
     if foes[1] + foes[2] + foes[3] > 0 && g.roll(100) < mine.counter {

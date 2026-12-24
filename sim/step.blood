@@ -1,4 +1,4 @@
-/// Un pas de simulation : ordinateur, bâtiments, unités, dégâts simultanés, encombrement, victoire.
+/// One simulation tick: computer, buildings, units, simultaneous damage, crowding, victory.
 namespace mini
 
 const SIGHT: i32 = 2000
@@ -13,7 +13,7 @@ pub fn Game.step(mut g: Game) {
         if auto > 0 && g.tick % (20 * auto) == 0 { g.think(s) }
     }
     for i in 0..BUILDINGS { if g.buildings[i].hp > 0 && g.buildings[i].left == 0 { g.produce(i) } }
-    // Un pas sur deux dans l'autre sens, pour qu'aucun camp n'agisse toujours en premier.
+    // Every other tick runs backwards, so neither side always acts first.
     for i in 0..UNITS {
         let at: u64 = if g.tick % 2 == 0 { i } else { UNITS - 1 - i }
         if g.units[at].hp > 0 { g.act(at) }
@@ -25,7 +25,7 @@ pub fn Game.step(mut g: Game) {
     g.winner = if first && second { 0 } else if first { 1 } else if second { 2 } else { 3 }
 }
 
-/// Avance vers un point ; vrai une fois à moins de `reach`.
+/// Walks towards a point; true once within `reach`.
 fn walk(mut u: Unit, x: i32, y: i32, reach: i32) -> bool {
     let d = distance(u.x, u.y, x, y)
     if d <= reach { return true }
@@ -63,7 +63,7 @@ priv fn Game.produce(mut g: Game, i: u64) {
         }
     }
     if b.cooldown > 0 { b.cooldown -= 1 }
-    if b.kind == .Forum && b.cooldown == 0 {
+    if b.kind == .TownCenter && b.cooldown == 0 {
         if g.nearest(b.side, b.x, b.y, 2500, true) is .Some(t) {
             g.units[t].hurt += 6
             b.aim = t.to_i32()
@@ -73,7 +73,7 @@ priv fn Game.produce(mut g: Game, i: u64) {
     g.buildings[i] = b
 }
 
-/// L'unité adverse la plus proche ; `army` ignore les villageois.
+/// The nearest enemy unit; `army` ignores villagers.
 pub fn Game.nearest(g: Game, side: i32, x: i32, y: i32, sight: i32, army: bool) -> Option<u64> {
     let best: Option<u64> = .None
     let near = sight
@@ -89,7 +89,7 @@ pub fn Game.nearest(g: Game, side: i32, x: i32, y: i32, sight: i32, army: bool) 
     best
 }
 
-/// Un soldat libre engage l'unité la plus proche, à défaut un bâtiment.
+/// A free soldier engages the nearest unit, or else a building.
 priv fn Game.engage(g: Game, mut u: Unit) {
     let razing = u.job == .Raze
     if g.nearest(u.side, u.x, u.y, SIGHT, razing) is .Some(t) {
@@ -133,7 +133,7 @@ priv fn Game.act(mut g: Game, i: u64) {
                 g.nodes[n].amount -= 1
             }
         }
-        .Return => if walk(mut u, g.buildings[s].x, g.buildings[s].y, Site.Forum.radius() + 96) {
+        .Return => if walk(mut u, g.buildings[s].x, g.buildings[s].y, Site.TownCenter.radius() + 96) {
             if u.cargo == .Food { g.sides[s].food += u.load } else { g.sides[s].wood += u.load }
             u.load = 0
             u.job = .Gather
@@ -167,12 +167,12 @@ priv fn Game.act(mut g: Game, i: u64) {
             }
         }
     }
-    // `hurt` a pu changer pendant ce pas : ne pas l'écraser.
+    // `hurt` may have changed during this tick: don't overwrite it.
     u.hurt = g.units[i].hurt
     g.units[i] = u
 }
 
-/// Applique les dégâts du pas, puis libère ceux qui visaient un disparu.
+/// Applies the tick's damage, then releases whoever was targeting the fallen.
 priv fn Game.settle(mut g: Game) {
     for i in 0..UNITS {
         if g.units[i].hp <= 0 { continue }
@@ -183,7 +183,7 @@ priv fn Game.settle(mut g: Game) {
     for i in 0..BUILDINGS {
         if g.buildings[i].hp <= 0 { continue }
         g.buildings[i].hp -= g.buildings[i].hurt
-        if g.buildings[i].kind == .Forum && g.tick > FIRE_TICK { g.buildings[i].hp -= FIRE_DAMAGE }
+        if g.buildings[i].kind == .TownCenter && g.tick > FIRE_TICK { g.buildings[i].hp -= FIRE_DAMAGE }
         g.buildings[i].hurt = 0
         if g.buildings[i].hp <= 0 { g.release(.Raze, i) }
     }
@@ -197,7 +197,7 @@ priv fn Game.release(mut g: Game, job: Job, target: u64) {
     }
 }
 
-/// Écarte les unités qui se chevauchent et les sort des bâtiments ; les villageois au travail passent partout.
+/// Pushes apart overlapping units and moves them out of buildings; working villagers walk through everything.
 priv fn Game.jostle(mut g: Game) {
     for i in 0..UNITS {
         let u = g.units[i]
@@ -225,7 +225,7 @@ priv fn Game.jostle(mut g: Game) {
             let dx: i32 = if d == 0 { 1 } else { u.x - b.x }
             let dy = u.y - b.y
             let base = std.num.max(d, 1)
-            // Un peu de côté, pour contourner au lieu de buter.
+            // Slightly sideways, to go around instead of getting stuck.
             u.x = b.x + dx * r / base - dy * 24 / base
             u.y = b.y + dy * r / base + dx * 24 / base
         }

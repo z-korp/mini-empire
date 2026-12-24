@@ -1,6 +1,6 @@
 namespace mini
 
-/// Une partie sans ordinateur : seuls les ordres du test agissent.
+/// A game without the computer: only the test's orders act.
 fn quiet() -> Game {
     let g = Game.start(1, 0)
     g.sides[1].auto = 0
@@ -17,7 +17,7 @@ fn run(mut g: Game, steps: u64) { for _ in 0..steps { g.step() } }
 
 fn put(mut g: Game, side: i32, kind: Kind, x: i32, y: i32) -> u64 { g.add_unit(side, kind, x, y) ?? 999 }
 
-/// Fait combattre deux unités face à face, à portée de vue.
+/// Makes two units fight face to face, within sight.
 fn duel(a: Kind, b: Kind) -> (i32, i32) {
     let g = empty()
     let i = put(mut g, 0, a, 7000, 4800)
@@ -29,7 +29,7 @@ fn duel(a: Kind, b: Kind) -> (i32, i32) {
     (g.units[i].hp, g.units[j].hp)
 }
 
-test "récolte : ce qui quitte les réserves arrive au forum ou dans les sacs" {
+test "gathering: what leaves the resources reaches the town center or the bags" {
     let g = quiet()
     let before: i32 = 0
     for n in g.nodes { before += n.amount }
@@ -43,7 +43,7 @@ test "récolte : ce qui quitte les réserves arrive au forum ou dans les sacs" {
     assert before - after == stored + carried
 }
 
-test "récolte : une réserve vide envoie vers la suivante" {
+test "gathering: an empty resource sends villagers to the next one" {
     let g = quiet()
     let node = g.units[0].node.to_u64()
     g.nodes[node].amount = 3
@@ -52,7 +52,7 @@ test "récolte : une réserve vide envoie vers la suivante" {
     assert g.units[0].node.to_u64() != node
 }
 
-test "coûts : débités une fois, refus sans rien prendre" {
+test "costs: charged once, a refusal takes nothing" {
     let g = quiet()
     assert g.train(0, 0) == .Done
     assert g.sides[0].food == 150 && g.sides[0].wood == 150
@@ -63,7 +63,7 @@ test "coûts : débités une fois, refus sans rien prendre" {
     assert g.train(0, 9) == .Useless
 }
 
-test "population : la limite compte les unités commandées, une maison la relève" {
+test "population: the limit counts ordered units, a house raises it" {
     let g = quiet()
     g.sides[0].food = 5000
     g.sides[0].wood = 5000
@@ -78,7 +78,7 @@ test "population : la limite compte les unités commandées, une maison la relè
     assert g.train(0, 0) == .Done
 }
 
-test "chantier : refusé hors carte, sur un bâtiment ou sur une réserve" {
+test "building site: refused off the map, on a building or on a resource" {
     let g = quiet()
     assert g.build(0, .House, 0, 0) == .BadPlace
     assert g.build(0, .House, g.buildings[0].x + 100, g.buildings[0].y) == .BadPlace
@@ -86,7 +86,7 @@ test "chantier : refusé hors carte, sur un bâtiment ou sur une réserve" {
     assert g.sides[0].wood == 150
 }
 
-test "caserne : construite, elle forme des soldats" {
+test "barracks: once built, it trains soldiers" {
     let g = quiet()
     g.sides[0].food = 500
     g.sides[0].wood = 500
@@ -97,7 +97,7 @@ test "caserne : construite, elle forme des soldats" {
     assert g.sides[0].trained[3] == 1
 }
 
-test "contres : lancier > cavalier > archer > lancier" {
+test "counters: spearman > cavalry > archer > spearman" {
     for (strong, weak) in [(Kind.Spear, Kind.Cavalry), (Kind.Cavalry, Kind.Archer), (Kind.Archer, Kind.Spear)] {
         assert damage(strong, weak, 1) > damage(weak, strong, 1)
         let (a, b) = duel(strong, weak)
@@ -107,7 +107,7 @@ test "contres : lancier > cavalier > archer > lancier" {
     }
 }
 
-test "âge : une seule fois, unités renforcées" {
+test "age: only once, units get stronger" {
     let g = quiet()
     g.sides[0].food = 1000
     g.sides[0].wood = 1000
@@ -120,7 +120,7 @@ test "âge : une seule fois, unités renforcées" {
     assert damage(.Spear, .Spear, 2) > damage(.Spear, .Spear, 1)
 }
 
-test "clic droit : l'ordre dépend de ce qui est visé" {
+test "right click: the order depends on the target" {
     let g = empty()
     let v = put(mut g, 0, .Villager, 5000, 5000)
     let a = put(mut g, 0, .Archer, 5000, 5400)
@@ -135,7 +135,7 @@ test "clic droit : l'ordre dépend de ce qui est visé" {
     assert g.units[a].job == .March && g.units[a].x2 == 6000
 }
 
-test "cible disparue : l'attaquant ne poursuit pas l'unité qui reprend sa place" {
+test "lost target: the attacker does not chase the unit that takes its slot" {
     let g = empty()
     let a = put(mut g, 0, .Spear, 7000, 4800)
     let e = put(mut g, 1, .Villager, 7100, 4800)
@@ -146,7 +146,7 @@ test "cible disparue : l'attaquant ne poursuit pas l'unité qui reprend sa place
     assert g.units[a].job != .Strike
 }
 
-test "victoire : la partie s'arrête quand un forum tombe" {
+test "victory: the game stops when a town center falls" {
     let g = quiet()
     g.buildings[1].hp = 0
     g.step()
@@ -160,7 +160,7 @@ test "victoire : la partie s'arrête quand un forum tombe" {
     assert h.winner == 2
 }
 
-test "trêve : face à un joueur, aucun soldat adverse n'approche avant deux minutes" {
+test "truce: against a human, no enemy soldier comes near for two minutes" {
     let g = Game.start(3, 0)
     assert g.sides[1].auto == 2
     while g.tick < TRUCE_TICK && g.winner == 0 { g.step() }
@@ -170,14 +170,14 @@ test "trêve : face à un joueur, aucun soldat adverse n'approche avant deux min
     assert g.winner == 2
 }
 
-test "feu : une partie sans combat finit quand même" {
+test "fire: a game without fighting still ends" {
     let g = quiet()
     while g.winner == 0 { g.step() }
     assert g.winner == 3
     assert g.tick <= FIRE_TICK + 700
 }
 
-test "même graine, même partie ; autre graine, autre partie" {
+test "same seed, same game; another seed, another game" {
     let a = Game.start(7, 1)
     let b = Game.start(7, 1)
     let c = Game.start(8, 1)
@@ -190,7 +190,7 @@ test "même graine, même partie ; autre graine, autre partie" {
     assert a != c
 }
 
-test "invariants : stocks positifs, unités sur la carte, population tenue" (seed: u64) {
+test "invariants: stocks stay positive, units on the map, population capped" (seed: u64) {
     let g = Game.start(seed, 1)
     while g.winner == 0 {
         g.step()
