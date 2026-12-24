@@ -1,0 +1,60 @@
+namespace mini
+
+/// Positions en seizièmes de pixel, temps en pas de 1/20 s.
+@repr(i32)
+@derive(Copy, Eq)
+pub enum Order { Idle, Gather, Return }
+
+@repr(C)
+@derive(Copy)
+pub struct Unit { x: i32, y: i32, order: Order, carry: i32 }
+
+@repr(C)
+@derive(Copy)
+pub struct Game { tick: i32, wood: i32, units: [Unit; 2] }
+
+fn step_to(mut u: Unit, x: i32, y: i32, reach: i32) -> bool {
+    let dx = x - u.x
+    let dy = y - u.y
+    let d = std.f64.sqrt((dx * dx + dy * dy).to_f64()).to_i32()
+    if d <= reach { return true }
+    u.x += dx * 40 / d
+    u.y += dy * 40 / d
+    false
+}
+
+@export("mini_size")
+pub fn size() -> u32 { std.mem.size_of<Game>().to_u32() }
+
+@export("mini_new")
+pub fn new_game(mut g: Game) {
+    g = Game { tick: 0, wood: 0, units: [Unit { x: 1600, y: 1600, order: .Gather, carry: 0 }; 2] }
+}
+
+@export("mini_step")
+pub fn step(mut g: Game) {
+    g.tick += 1
+    for i in 0..1u64 {
+        let u = g.units[i]
+        match u.order {
+            .Idle => {}
+            .Gather => if step_to(mut u, 9600, 4800, 300) {
+                u.carry += 1
+                if u.carry == 10 { u.order = .Return }
+            }
+            .Return => if step_to(mut u, 1600, 1600, 300) {
+                g.wood += u.carry
+                u.carry = 0
+                u.order = .Gather
+            }
+        }
+        g.units[i] = u
+    }
+}
+
+test "un villageois rapporte du bois" {
+    let g = Game { tick: 0, wood: 0, units: [Unit { x: 0, y: 0, order: .Idle, carry: 0 }; 2] }
+    new_game(mut g)
+    for _ in 0..600u64 { step(mut g) }
+    assert g.wood > 0
+}

@@ -1,0 +1,7 @@
+/// Mini Empire : la simulation du jeu, sans accès au système hormis l'horloge et la sortie du mode automatique.
+Package {
+    name: "mini"
+    entry: "mini.main"
+    toolchain: "0.0.22"
+    ffi: Ffi { symbols: ["mini_*"] }
+}
